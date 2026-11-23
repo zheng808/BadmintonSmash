@@ -103,6 +103,8 @@ export class PersistenceStack extends Stack {
         scopes: ['openid', 'email', 'profile'],
         attributeMapping: {
           email: cognito.ProviderAttribute.GOOGLE_EMAIL,
+          // Without this mapping Google users carry email_verified = false in the pool.
+          emailVerified: cognito.ProviderAttribute.other('email_verified'),
           givenName: cognito.ProviderAttribute.GOOGLE_GIVEN_NAME,
           familyName: cognito.ProviderAttribute.GOOGLE_FAMILY_NAME,
           profilePicture: cognito.ProviderAttribute.GOOGLE_PICTURE,

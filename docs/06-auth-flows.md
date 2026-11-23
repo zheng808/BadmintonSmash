@@ -120,7 +120,13 @@ Routes without a token: `GET /v1/health` and `GET /v1/public/*` (redacted event 
 
 Local development bypass: with `DEV_AUTH=1` on the API and `EXPO_PUBLIC_DEV_AUTH=1` or `VITE_DEV_AUTH=1` on a client, the header `x-dev-user: <id>` stands in for a token and unknown ids get a synthetic `<id>@dev.local` profile. The flag is never set in AWS.
 
-## 5. Constraints to keep in mind
+## 5. Known issues and gotchas
+
+- **Redirect URI must match exactly across both OAuth legs.** The Amplify `redirectSignIn` list holds exactly one entry, identical to the Cognito app client callback URL with no trailing slash. With two variants Amplify may use one for `/oauth2/authorize` and the other for `/oauth2/token`, and Cognito answers the token exchange with 400, bouncing the user back to sign-in after Google succeeded. Found and fixed on 2026-11-19 in both clients.
+- **One person, two accounts.** Cognito does not merge a Google user with an existing email-code user who has the same email; each gets its own `sub` and therefore its own profile, signups and money view in the app. Options: a Pre sign-up Lambda trigger that calls `AdminLinkProviderForUser` to link the Google identity to the existing native user (with the known first-sign-in retry wrinkle), or a product rule of one sign-in method per email. Until decided, the host's "add by email" picks the first matching user. Tracked as an open question in the spec.
+- **`email_verified` for Google users** is only true in the pool when the identity provider maps Google's `email_verified` claim; the Persistence stack maps it as of 2026-11-19.
+
+## 6. Constraints to keep in mind
 
 - **WeChat in-app browser**: Google refuses to show its sign-in page inside embedded webviews (`disallowed_useragent`). The app detects `MicroMessenger` in the user agent, hides the Google button and shows "open in Safari or Chrome"; the email code flow works there.
 - **Native apps**: Google sign-in on iOS and Android needs a system-browser bridge for Amplify (`@aws-amplify/rtn-web-browser`), not yet added; email code works natively today.

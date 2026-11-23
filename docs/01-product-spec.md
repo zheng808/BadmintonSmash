@@ -289,3 +289,4 @@ Open questions for the product owner:
 4. WeChat login: start the Open Platform company verification now (7–15 working days) so ACC-9 can ship in v1.1? Which legal entity applies?
 5. Google Places venue picker is P0 per the organiser brief; it needs a Google Cloud billing account and a browser-restricted Maps API key (`VITE_GOOGLE_MAPS_KEY` / `EXPO_PUBLIC_GOOGLE_MAPS_KEY`).
 6. Two web clients exist today (Expo static web in `client/`, Vite SPA in `web/`); decide which ships, or whether native store apps are required at all.
+7. Account linking: a user who signs in with an email code and later with Google (same email) gets two separate accounts. Link them automatically with a Cognito pre-sign-up trigger, or enforce one method per email?

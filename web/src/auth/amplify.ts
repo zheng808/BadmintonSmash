@@ -7,6 +7,14 @@ let configured = false;
 /** Google sign-in needs the Cognito hosted domain; it is never used in dev-auth mode. */
 export const oauthEnabled = env.oauthDomain.length > 0 && !env.devAuth;
 
+/**
+ * Exactly one redirect URL, matching the Cognito app client's callback URL byte for byte.
+ * Amplify picks the redirect from this list once when starting the flow (on /sign-in) and again
+ * when finishing it (on /); listing both the slash and no-slash variants made it choose different
+ * ones, and Cognito then rejected the token exchange with a 400 redirect mismatch.
+ */
+const redirectUrls = [env.webUrl];
+
 /** Idempotent. No-op in dev-auth mode. */
 export function configureAmplify(): void {
   if (configured || env.devAuth) return;
@@ -22,8 +30,8 @@ export function configureAmplify(): void {
                 oauth: {
                   domain: env.oauthDomain,
                   scopes: ['openid', 'email', 'profile'],
-                  redirectSignIn: [env.webUrl, `${env.webUrl}/`],
-                  redirectSignOut: [env.webUrl, `${env.webUrl}/`],
+                  redirectSignIn: redirectUrls,
+                  redirectSignOut: redirectUrls,
                   responseType: 'code' as const,
                 },
               },

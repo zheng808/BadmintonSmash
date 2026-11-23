@@ -25,8 +25,11 @@ export function configureAmplify(): void {
                 oauth: {
                   domain: env.oauthDomain,
                   scopes: ['openid', 'email', 'profile'],
-                  redirectSignIn: [env.webUrl, `${env.webUrl}/`],
-                  redirectSignOut: [env.webUrl, `${env.webUrl}/`],
+                  // Exactly one entry, identical to the Cognito app client callback URL (no trailing
+                  // slash). With two variants Amplify can pick different ones for the authorize and
+                  // token legs, and Cognito then rejects the token exchange with 400.
+                  redirectSignIn: [env.webUrl],
+                  redirectSignOut: [env.webUrl],
                   responseType: 'code',
                 },
               },
