@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Button';
-import { Radius, Spacing } from '@/constants/theme';
+import { Elevation, FontFamily, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 
@@ -47,12 +48,14 @@ type Pending =
 
 const DialogContext = createContext<DialogApi | undefined>(undefined);
 
+/** Confirm / prompt / choose dialogs and a bottom toast, one provider for the whole app. */
 export function DialogProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<Pending | undefined>();
   const [toastMsg, setToastMsg] = useState<string | undefined>();
   const [promptValue, setPromptValue] = useState('');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const t = useT();
 
   const api = useMemo<DialogApi>(
@@ -86,49 +89,55 @@ export function DialogProvider({ children }: { children: ReactNode }) {
     [pending],
   );
 
+  const dismiss = () => close(pending?.kind === 'confirm' ? false : undefined);
   const o = pending?.o;
   return (
     <DialogContext.Provider value={api}>
       {children}
-      <Modal visible={!!pending} transparent animationType="fade" onRequestClose={() => close(pending?.kind === 'confirm' ? false : undefined)}>
-        <Pressable style={styles.backdrop} onPress={() => close(pending?.kind === 'confirm' ? false : undefined)}>
-          <Pressable style={[styles.sheet, { backgroundColor: theme.surface, borderColor: theme.border }]} onPress={() => undefined}>
+      <Modal visible={!!pending} transparent animationType="fade" onRequestClose={dismiss}>
+        <Pressable style={[styles.backdrop, { backgroundColor: theme.overlay }]} onPress={dismiss} accessibilityRole="button" accessibilityLabel={t.common.close}>
+          <Pressable style={[styles.sheet, { backgroundColor: theme.surface }, Elevation.sheet]} onPress={() => undefined} accessibilityViewIsModal>
             {o ? (
-              <>
+              <View style={styles.head}>
                 <AppText variant="heading">{o.title}</AppText>
                 {o.message ? <AppText variant="secondary">{o.message}</AppText> : null}
-              </>
+              </View>
             ) : null}
             {pending?.kind === 'prompt' ? (
               <View style={styles.gap}>
-                {pending.o.label ? <AppText variant="label">{pending.o.label}</AppText> : null}
+                {pending.o.label ? (
+                  <AppText variant="label" color="text">
+                    {pending.o.label}
+                  </AppText>
+                ) : null}
                 <TextInput
                   autoFocus
                   value={promptValue}
                   onChangeText={setPromptValue}
                   placeholder={pending.o.placeholder}
-                  placeholderTextColor={theme.textSecondary}
+                  placeholderTextColor={theme.textTertiary}
                   keyboardType={pending.o.keyboardType ?? 'default'}
                   autoCapitalize="none"
-                  style={[styles.input, { borderColor: theme.border, color: theme.text, backgroundColor: theme.background }]}
+                  style={[styles.input, { borderColor: theme.border, color: theme.text, backgroundColor: theme.surfaceAlt, fontFamily: FontFamily }]}
                 />
               </View>
             ) : null}
             {pending?.kind === 'choose' ? (
               <View style={styles.gap}>
                 {pending.o.options.map((opt) => (
-                  <Button key={opt.value} title={opt.label} variant={opt.destructive ? 'destructive' : 'secondary'} onPress={() => close(opt.value)} />
+                  <Button key={opt.value} title={opt.label} variant={opt.destructive ? 'destructive' : 'tonal'} fullWidth onPress={() => close(opt.value)} />
                 ))}
-                <Button title={t.common.cancel} variant="ghost" onPress={() => close(undefined)} />
+                <Button title={t.common.cancel} variant="ghost" fullWidth onPress={() => close(undefined)} />
               </View>
             ) : pending?.kind === 'alert' ? (
-              <Button title={t.common.close} onPress={() => close(undefined)} />
+              <Button title={t.common.close} fullWidth onPress={() => close(undefined)} />
             ) : pending ? (
               <View style={styles.actions}>
-                <Button title={pending.o.cancelLabel ?? t.common.cancel} variant="secondary" onPress={() => close(pending.kind === 'confirm' ? false : undefined)} style={styles.action} />
+                <Button title={pending.o.cancelLabel ?? t.common.cancel} variant="tonal" onPress={() => close(pending.kind === 'confirm' ? false : undefined)} style={styles.action} />
                 <Button
                   title={pending.o.confirmLabel ?? t.common.confirm}
                   variant={pending.o.destructive ? 'destructive' : 'primary'}
+                  size="md"
                   onPress={() => close(pending.kind === 'confirm' ? true : promptValue)}
                   style={styles.action}
                 />
@@ -138,9 +147,11 @@ export function DialogProvider({ children }: { children: ReactNode }) {
         </Pressable>
       </Modal>
       {toastMsg ? (
-        <View pointerEvents="none" style={styles.toastWrap}>
+        <View pointerEvents="none" style={[styles.toastWrap, { bottom: insets.bottom + Spacing.x8 + 56 }]} accessibilityLiveRegion="polite">
           <View style={[styles.toast, { backgroundColor: theme.text }]}>
-            <AppText color="background">{toastMsg}</AppText>
+            <AppText variant="label" color="bg">
+              {toastMsg}
+            </AppText>
           </View>
         </View>
       ) : null}
@@ -154,13 +165,19 @@ export function useDialog(): DialogApi {
   return ctx;
 }
 
+/** Bottom toast for copy / share / saved confirmations (2.5 s). */
+export function useToast(): (message: string) => void {
+  return useDialog().toast;
+}
+
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center', padding: Spacing.lg },
-  sheet: { width: '100%', maxWidth: 420, borderRadius: Radius.lg, borderWidth: 1, padding: Spacing.lg, gap: Spacing.md },
-  gap: { gap: Spacing.sm },
-  actions: { flexDirection: 'row', gap: Spacing.sm },
+  backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.x6 },
+  sheet: { width: '100%', maxWidth: 420, borderRadius: Radius.lg, padding: Spacing.x6, gap: Spacing.x4 },
+  head: { gap: Spacing.x2 },
+  gap: { gap: Spacing.x2 },
+  actions: { flexDirection: 'row', gap: Spacing.x2 },
   action: { flex: 1 },
-  input: { minHeight: 48, borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: Spacing.md, fontSize: 16 },
-  toastWrap: { position: 'absolute', left: 0, right: 0, bottom: 40, alignItems: 'center' },
-  toast: { paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm + 2, borderRadius: Radius.pill },
+  input: { minHeight: 48, borderWidth: 1, borderRadius: Radius.sm, paddingHorizontal: Spacing.x3, fontSize: 16 },
+  toastWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  toast: { paddingHorizontal: Spacing.x5, paddingVertical: Spacing.x3, borderRadius: Radius.pill },
 });

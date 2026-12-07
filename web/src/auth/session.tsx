@@ -5,6 +5,7 @@ import { setDevUserHeader, setUnauthorizedHandler } from '@/api/client';
 import { queryClient } from '@/api/query-client';
 import { configureAmplify } from '@/auth/amplify';
 import { getSessionUserId, signOut as authSignOut } from '@/auth/auth';
+import { clearGuestCredentials, restoreGuestSession } from '@/auth/guest';
 import { env } from '@/env';
 
 export type SessionState = { status: 'loading' } | { status: 'signedOut' } | { status: 'signedIn'; userId: string };
@@ -28,7 +29,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSession({ status: 'signedIn', userId: env.devUser });
       return;
     }
-    const userId = await getSessionUserId();
+    let userId = await getSessionUserId();
+    // Guests (ACC-12) keep a secret in localStorage; sign them back in when their tokens are gone.
+    if (!userId && (await restoreGuestSession())) userId = await getSessionUserId();
     setSession(userId ? { status: 'signedIn', userId } : { status: 'signedOut' });
   }, []);
 
@@ -39,6 +42,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       } catch {
         // local sign-out still proceeds
       }
+      clearGuestCredentials();
     }
     queryClient.clear();
     setSession({ status: 'signedOut' });

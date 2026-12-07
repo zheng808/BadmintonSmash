@@ -1,6 +1,6 @@
 # BadmintonSmash
 
-Drop-in badminton sessions without the spreadsheet: an organiser posts a session, shares a link, players sign up until the court cap is reached (then join a waitlist), and after the session the real costs (courts, shuttlecocks used, extras) are split across the people who came. One codebase runs on iOS, Android and the web (including the WeChat in-app browser), in English and Simplified Chinese; everything is hosted on AWS at near-zero idle cost.
+Drop-in badminton sessions without the spreadsheet: an organiser posts a session, shares a link, players sign up with just a nickname until the court cap is reached (then join a waitlist), and after the session the real costs (courts, shuttlecocks used, extras) are split across the people who came. One codebase runs on iOS, Android and the web (including the WeChat in-app browser), in English and Simplified Chinese; everything is hosted on AWS at near-zero idle cost.
 
 ## Documents
 
@@ -12,6 +12,9 @@ Drop-in badminton sessions without the spreadsheet: an organiser posts a session
 | [docs/04-deployment.md](docs/04-deployment.md) | Runbook: bootstrap, deploy, SES, local dev, store builds, operations |
 | [docs/05-architecture-diagrams.md](docs/05-architecture-diagrams.md) | Mermaid diagrams: runtime architecture, deployment layout, request lifecycle, data model |
 | [docs/06-auth-flows.md](docs/06-auth-flows.md) | Sign-in flows: Google federation, email one-time code, tokens at the API, constraints |
+| [docs/07-guest-mode-proposal.md](docs/07-guest-mode-proposal.md) | ADOPTED: nickname-only guest access with optional account upgrade (implemented as ACC-12) |
+| [docs/08-ui-design-system.md](docs/08-ui-design-system.md) | Design tokens, typography (zh/en), components, screen layouts, platform and WeChat notes |
+| [docs/09-play-history-and-reminders-proposal.md](docs/09-play-history-and-reminders-proposal.md) | PROPOSED: play counts, "played together" ties, and session reminders (channels, scheduling, phasing) |
 
 ## Repository layout
 
@@ -65,6 +68,7 @@ cd .. && scripts/pull-env.sh dev && scripts/deploy-web.sh dev
 | `domain` | no | none | Custom web domain for CloudFront |
 | `hostedZoneId`, `hostedZoneName` | with `domain` | zone name derived from domain | Route 53 alias records |
 | `certificateArn` | with `domain` outside us-east-1 | none | ACM certificate in us-east-1 for CloudFront |
+| `additionalDomains` | no | none | Extra host names on the same distribution, comma separated (e.g. `www.badmintonsmash.ca`); must be on the certificate |
 | `cognitoDomainPrefix` | no | `smash-<env>` | Hosted-UI domain prefix (must be unique in the region) |
 | `googleSecretName` | no | none | Enables Google sign-in; Secrets Manager secret with `clientId` and `clientSecret` |
 | `cognitoSesEmail` | no | `false` | `true` sends Cognito one-time-code emails through SES from `senderEmail` (identity must be verified first) |
@@ -86,7 +90,7 @@ The Google OAuth client must list `https://<cognitoDomainPrefix>.auth.<region>.a
 ## CI/CD
 
 - `.github/workflows/ci.yml`: typecheck, tests (DynamoDB Local service container), `cdk synth` for dev and prod on every push and PR.
-- `.github/workflows/deploy.yml`: push to `develop` deploys dev, push to `main` deploys prod, via the `Smash-GitHubDeploy` OIDC role. Repository variables: `AWS_ACCOUNT_ID`, `AWS_REGION`, `SENDER_EMAIL`, `ALARM_EMAIL`, optional `WEB_DOMAIN`, `HOSTED_ZONE_ID`, `CERTIFICATE_ARN`.
+- `.github/workflows/deploy.yml`: manual (`workflow_dispatch`, choose dev or prod) via the `Smash-GitHubDeploy` OIDC role, until its repository variables match the live flags. Variables: `AWS_ACCOUNT_ID`, `AWS_REGION`, `SENDER_EMAIL`, `ALARM_EMAIL`, `COGNITO_DOMAIN_PREFIX`, `GOOGLE_SECRET_NAME`, `COGNITO_SES_EMAIL`, `WEB_DOMAIN`, `HOSTED_ZONE_ID`, `HOSTED_ZONE_NAME`, `CERTIFICATE_ARN`, `ADDITIONAL_DOMAINS`. Dev today: prefix `badmintonsmash-dev-6154`, secret `smash/dev/google`, domain `badmintonsmash.ca`.
 - Mobile store builds run through EAS (`client/eas.json`), not GitHub Actions.
 
 ## License

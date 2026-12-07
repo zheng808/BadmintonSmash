@@ -1,9 +1,10 @@
 import { useLocalSearchParams } from 'expo-router';
+import { StyleSheet, View } from 'react-native';
 
 import { useEvent, useMe } from '@/api/hooks';
 import { EventForm } from '@/components/EventForm';
-import { LoadingView } from '@/components/LoadingView';
 import { Screen } from '@/components/Screen';
+import { HeroSkeleton } from '@/components/Skeleton';
 
 export default function NewEventScreen() {
   const { duplicateOf } = useLocalSearchParams<{ duplicateOf?: string }>();
@@ -12,13 +13,15 @@ export default function NewEventScreen() {
   if (duplicateOf && source.isLoading) {
     return (
       <Screen>
-        <LoadingView />
+        <HeroSkeleton />
       </Screen>
     );
   }
   return (
-    <Screen>
+    <View style={styles.root}>
       <EventForm mode="create" initial={source.data?.event} me={me.data} />
-    </Screen>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({ root: { flex: 1 } });

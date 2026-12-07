@@ -33,18 +33,22 @@ export async function getMoney(deps: Deps, userId: string): Promise<MoneySummary
     if (e.status === 'cancelled' || e.status === 'draft') continue;
     if (!e.settlement && e.fee.mode !== 'fixed') continue;
     const roster = await deps.signups.listByEvent(e.eventId);
-    let collected = 0, outstanding = 0, waived = 0, paidCount = 0, unpaidCount = 0;
+    let collected = 0, outstanding = 0, waived = 0, paidCount = 0, unpaidCount = 0, claimedCount = 0;
     for (const s of roster) {
       const amt = s.amountOwedCents ?? 0;
       if (amt <= 0) continue;
       if (s.paymentStatus === 'paid') { collected += amt; paidCount++; }
       else if (s.paymentStatus === 'waived') waived += amt;
-      else { outstanding += amt; unpaidCount++; }
+      else {
+        outstanding += amt;
+        unpaidCount++;
+        if (s.claimedPaidAt) claimedCount++;
+      }
     }
     if (collected + outstanding + waived === 0) continue;
     owedToMe.push({
       eventId: e.eventId, title: e.title, startsAt: e.startsAt, timezone: e.timezone, currency: e.fee.currency,
-      collectedCents: collected, outstandingCents: outstanding, waivedCents: waived, paidCount, unpaidCount,
+      collectedCents: collected, outstandingCents: outstanding, waivedCents: waived, paidCount, unpaidCount, claimedCount,
     });
   }
   return { owed, owedToMe };

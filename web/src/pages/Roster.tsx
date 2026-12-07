@@ -1,8 +1,10 @@
 import type { PaymentStatus, Signup, SignupPublic } from '@badmintonsmash/shared';
 import { useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 
 import { useAddSignup, useEvent, useHostUpdateSignup, useRemoveSignup } from '@/api/hooks';
+import { Avatar } from '@/components/Avatar';
+import { LevelChip } from '@/components/LevelChip';
 import { Banner, Button, Card, Check, Chip, Spinner } from '@/components/ui';
 import { useLocale, useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
@@ -25,7 +27,7 @@ export function RosterPage() {
 
   if (q.isPending) return <Spinner />;
   if (q.error) return <Banner tone="error">{errorMessage(q.error)}</Banner>;
-  if (q.data.kind !== 'detail' || !q.data.detail.me.isHost) return <Banner tone="error">{t.event.publicView}</Banner>;
+  if (q.data.kind !== 'detail' || !q.data.detail.me.isHost) return <Navigate to={`/e/${id}`} replace />;
   const { event, roster } = q.data.detail;
   const full = roster.filter(isFull);
   const { confirmed, waitlisted } = splitRoster(full);
@@ -45,8 +47,9 @@ export function RosterPage() {
   const row = (s: Signup, i: number, waitlist: boolean) => (
     <div className="card" key={s.userId}>
       <div className="row between">
-        <span className="title">
-          <span className="num">{i + 1}.</span> {s.displayName}
+        <span className="title row nowrap">
+          <span className="seq">{i + 1}</span> <Avatar id={s.userId} name={s.displayName} /> {s.displayName}
+          {s.paymentStatus === 'paid' ? ' ✅' : ''} <LevelChip level={s.skillLevel} />
         </span>
         <span className="row">
           {s.lateCancel ? <Chip tone="warn">{t.roster.lateCancel}</Chip> : null}

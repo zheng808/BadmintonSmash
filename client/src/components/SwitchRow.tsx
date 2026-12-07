@@ -10,14 +10,14 @@ export function SwitchRow({ label, helper, value, onChange, disabled }: { label:
     <View style={styles.row}>
       <View style={styles.text}>
         <AppText>{label}</AppText>
-        {helper ? <AppText variant="small">{helper}</AppText> : null}
+        {helper ? <AppText variant="caption">{helper}</AppText> : null}
       </View>
-      <Switch value={value} onValueChange={onChange} disabled={disabled} trackColor={{ true: theme.primary }} accessibilityLabel={label} />
+      <Switch value={value} onValueChange={onChange} disabled={disabled} trackColor={{ true: theme.primary }} thumbColor={theme.surface} accessibilityLabel={label} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.md, minHeight: 44 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.x4, minHeight: 44 },
   text: { flex: 1, gap: 2 },
 });

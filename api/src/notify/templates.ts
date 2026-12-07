@@ -38,13 +38,21 @@ export function formatHandles(h: PaymentHandles, lang: 'en' | 'zh'): string[] {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
 
-function wrap(subject: string, en: string[], zh: string[], link: string, linkLabel: string): RenderedEmail {
-  const text = [...en, '', ...zh, '', `${linkLabel}: ${link}`].join('\n');
+/** Subjects are written as "English / 中文" at the call sites; Chinese is the main language, so flip them. */
+function chineseFirst(subject: string): string {
+  const i = subject.indexOf(' / ');
+  return i === -1 ? subject : `${subject.slice(i + 3)} / ${subject.slice(0, i)}`;
+}
+
+/** Bilingual email, Chinese first (main language), English second. */
+function wrap(subjectEnZh: string, en: string[], zh: string[], link: string, linkLabel: string): RenderedEmail {
+  const subject = chineseFirst(subjectEnZh);
+  const text = [...zh, '', ...en, '', `${linkLabel}: ${link}`].join('\n');
   const para = (lines: string[]) => lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('\n');
   const html = `<!doctype html><html><body style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5;color:#1a1a1a">
-${para(en)}
-<hr style="border:none;border-top:1px solid #ddd;margin:16px 0" />
 ${para(zh)}
+<hr style="border:none;border-top:1px solid #ddd;margin:16px 0" />
+${para(en)}
 <p><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 16px;background:#208AEF;color:#fff;text-decoration:none;border-radius:6px">${escapeHtml(linkLabel)}</a></p>
 </body></html>`;
   return { subject, text, html };
@@ -55,7 +63,7 @@ export function renderEmail(type: DomainEventType, ctx: TemplateContext): Render
   const when = formatEventRange(event.startsAt, event.endsAt, event.timezone);
   const whenZh = formatEventRange(event.startsAt, event.endsAt, event.timezone, 'zh-CN');
   const link = `${ctx.appWebUrl.replace(/\/$/, '')}/e/${event.eventId}`;
-  const linkLabel = 'Open event / 查看活动';
+  const linkLabel = '查看活动 / Open event';
   const name = recipient.displayName;
   const venue = event.venue.name;
   const title = event.title;
@@ -144,6 +152,24 @@ export function renderEmail(type: DomainEventType, ctx: TemplateContext): Render
         [`Hi ${name}, ${host.displayName} marked your ${money} for ${title} as paid. Thank you!`],
         [`${name}，您好！${host.displayName} 已确认收到您为「${title}」支付的 ${money}。谢谢！`],
         link, linkLabel,
+      );
+    }
+    case 'payment.claimed': {
+      // To the host: a player tapped "I've paid"; confirm it on the roster.
+      const player = typeof ctx.payload?.playerName === 'string' && ctx.payload.playerName ? ctx.payload.playerName : 'A player';
+      const money = typeof ctx.payload?.amountOwedCents === 'number' ? formatCents(ctx.payload.amountOwedCents, currency) : undefined;
+      const rosterLink = `${link}/roster`;
+      return wrap(
+        `${player} says they paid, please confirm: ${title} / ${player} 标记已付款，请确认：${title}`,
+        [
+          `Hi ${name}, ${player} marked their${money ? ` ${money}` : ''} payment for ${title} as paid.`,
+          `Open the roster to confirm it, or set it back to unpaid if nothing arrived.`,
+        ],
+        [
+          `${name}，您好！${player} 已将「${title}」的付款${money ? `（${money}）` : ''}标记为已付，请确认。`,
+          `请打开名单确认收款；如未收到，可改回未付。`,
+        ],
+        rosterLink, '查看名单 / Open roster',
       );
     }
   }

@@ -90,7 +90,7 @@ app/
   e/[id]/settle.tsx         settlement form
 ```
 
-**Web URLs** are the share links: `https://<web-domain>/e/<eventId>`. Mobile deep links use the `badmintonsmash://` scheme; universal links are a P1 follow-up (host AASA and assetlinks files from the same bucket).
+**Web URLs** are the share links: `https://<web-domain>/e/<eventId>`. CloudFront routes `/e/*` to a small Lambda (Function URL origin, Web stack) that returns the same `index.html` from the bucket with the event's title, description and Open Graph tags injected (EVT-15), cached 60 s; the SPA then boots normally. The Lambda reads the event from the table by its conventional name so the Web stack does not depend on Persistence. Mobile deep links use the `badmintonsmash://` scheme; universal links are a P1 follow-up (host AASA and assetlinks files from the same bucket).
 
 **Data layer**: a small typed API client (`fetch` + Bearer token from Amplify `fetchAuthSession`) and TanStack Query hooks per resource. Mutations invalidate the event and list queries. Lists are cached so the app opens offline with the last state.
 
@@ -100,7 +100,7 @@ app/
 
 **Date/time**: inputs use native pickers on mobile and `<input type="datetime-local">` on web through one wrapper component. Everything is sent as ISO 8601 UTC plus IANA time zone.
 
-**Localisation**: `src/i18n/en.ts` and `src/i18n/zh-CN.ts` export the same typed message object; a `useT()` hook picks the language from a stored override or the device locale. No i18n framework is needed for two languages.
+**Localisation**: `src/i18n/en.ts` and `src/i18n/zh-CN.ts` export the same typed message object; a `useT()` hook uses zh-CN unless the user has stored an English override. No i18n framework is needed for two languages.
 
 **WeChat in-app browser**: the static web build runs inside WeChat's webview. The sign-in screen detects `MicroMessenger` in the user agent, hides Google sign-in and shows "open in Safari/Chrome" guidance (ACC-8). Share-roster uses the clipboard on web and the native share sheet on mobile (SGN-11).
 
@@ -307,7 +307,7 @@ Three stacks per environment, context `-c env=dev|prod`, names `Smash-<env>-<Sta
 |---|---|---|
 | **Persistence** | DynamoDB table (PITR, `RETAIN`), Cognito user pool + client (`RETAIN`, deletion protection) | Rarely changes; protected from accidental replacement. |
 | **Backend** | `api` NodejsFunction (Node 22, arm64, 512 MB, 10 s), HTTP API + JWT authorizer + CORS + stage throttling (authenticated routes are registered with explicit GET/POST/PUT/PATCH/DELETE, never `ANY`, so the OPTIONS preflight is answered by API Gateway's CORS handler instead of being rejected by the authorizer), SQS queue + DLQ, `notifier` NodejsFunction with SQS event source, `housekeeping` NodejsFunction + Scheduler (hourly), SES email identity, CloudWatch alarms → SNS topic (owner email), log retention 30 days | Grants: api → table RW, queue send, Cognito `AdminGetUser`/`AdminDeleteUser`; notifier → table RW, SES send; housekeeping → table RW, queue send. |
-| **Web** | S3 bucket (private), CloudFront distribution with OAC, SPA error responses (403/404 → `/index.html` 200), optional ACM cert + Route 53 records when `-c domain=` is set | Deploy = `aws s3 sync` + invalidation; the bundle is not built inside CDK so infra and app deploys stay independent. Deployed first: its URL feeds Cognito callback URLs and API CORS, so the order is Web → Persistence → Backend. |
+| **Web** | S3 bucket (private), CloudFront distribution with OAC, SPA error responses (403/404 → `/index.html` 200), `/e/*` behaviour → share-page Lambda Function URL (per-event Open Graph tags, 60 s cache, viewer Host forwarded as `x-forwarded-host` by a CloudFront Function), optional ACM cert + Route 53 records when `-c domain=` is set | Deploy = `aws s3 sync` + invalidation; the bundle is not built inside CDK so infra and app deploys stay independent. Deployed first: its URL feeds Cognito callback URLs and API CORS, so the order is Web → Persistence → Backend. |
 
 Stack outputs (API URL, pool id, client id, web URL, bucket, distribution id) are written to `client/.env.<env>` by `scripts/pull-env.sh` so the client never hard-codes identifiers.
 

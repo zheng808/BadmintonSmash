@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Cents, EventId, IsoDateTime, PaymentStatus, SignupStatus, UserId } from './common';
+import { Cents, EventId, IsoDateTime, PaymentStatus, SignupStatus, SkillLevel, UserId } from './common';
 import { Event } from './event';
 import { PaymentHandles } from './profile';
 
@@ -7,6 +7,8 @@ export const Signup = z.object({
   eventId: EventId,
   userId: UserId,
   displayName: z.string(),
+  /** Denormalised from the profile at join time, refreshed when the profile changes. */
+  skillLevel: SkillLevel.optional(),
   status: SignupStatus,
   /** Monotonic per event; waitlist order. */
   seq: z.number().int().min(1),
@@ -28,8 +30,9 @@ export const Signup = z.object({
 export type Signup = z.infer<typeof Signup>;
 
 /** What non-hosts see about other players. */
+/** What non-hosts see about other players. Paid state is public (接龙 culture); amounts and claims are host-only. */
 export const SignupPublic = Signup.pick({
-  eventId: true, userId: true, displayName: true, status: true, seq: true, joinedAt: true,
+  eventId: true, userId: true, displayName: true, skillLevel: true, status: true, seq: true, joinedAt: true, paymentStatus: true,
 });
 export type SignupPublic = z.infer<typeof SignupPublic>;
 

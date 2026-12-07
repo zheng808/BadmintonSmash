@@ -1,7 +1,10 @@
-import { Colors, type Theme } from '@/constants/theme';
+import { Colors, type Scheme, type Theme } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
+export function useScheme(): Scheme {
+  return useColorScheme() === 'dark' ? 'dark' : 'light';
+}
+
 export function useTheme(): Theme {
-  const scheme = useColorScheme();
-  return scheme === 'dark' ? Colors.dark : Colors.light;
+  return Colors[useScheme()];
 }

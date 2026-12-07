@@ -29,9 +29,14 @@ export async function hostUpdateSignup(deps: Deps, eventId: string, hostId: stri
     if (!signup.paymentStatus && input.paymentStatus === undefined) set.paymentStatus = 'unpaid';
   }
   if (input.paymentStatus !== undefined) {
-    if (signup.amountOwedCents === undefined && input.amountOwedCents === undefined) throw conflict('This player has no amount owed yet');
+    // Allowed before settlement too: the host may collect cash on the day. If no amount is known yet,
+    // fall back to the fixed fee or the host's estimate; otherwise the status alone is recorded.
     set.paymentStatus = input.paymentStatus;
     set.paidAt = input.paymentStatus === 'paid' ? nowIso : undefined;
+    if (input.paymentStatus === 'paid' && signup.amountOwedCents === undefined && input.amountOwedCents === undefined) {
+      const fallback = event.fee.fixedAmountCents ?? event.fee.estimateCents;
+      if (fallback !== undefined) set.amountOwedCents = fallback;
+    }
   }
   const updated = await deps.signups.update(eventId, targetUserId, { set }, cond.exists('PK'));
   if (input.paymentStatus === 'paid' && signup.paymentStatus !== 'paid') {
@@ -48,15 +53,43 @@ export async function hostUpdateSignup(deps: Deps, eventId: string, hostId: stri
 export async function updateMySignup(deps: Deps, eventId: string, userId: string, input: UpdateMySignupInput): Promise<Signup> {
   const signup = await deps.signups.get(eventId, userId, true);
   if (!signup) throw notFound('Signup');
-  const set: Record<string, unknown> = { updatedAt: deps.now().toISOString() };
+  const now = deps.now();
+  const nowIso = now.toISOString();
+  const set: Record<string, unknown> = { updatedAt: nowIso };
   if ('note' in input) set.note = input.note;
+  let newlyClaimed = false;
   if (input.claimedPaid) {
-    if (!(signup.amountOwedCents && signup.amountOwedCents > 0) || signup.paymentStatus !== 'unpaid') {
-      throw conflict('Nothing to mark as paid');
+    // "I've paid" is allowed for any confirmed player (even before the share is known) and for a
+    // late-cancelled player the host charged; it is a one-time flag until the host confirms.
+    const chargeable = signup.status === 'confirmed' || (signup.status === 'cancelled' && signup.amountOwedCents !== undefined);
+    if (!chargeable || signup.paymentStatus === 'paid') throw conflict('Nothing to mark as paid');
+    if (!signup.claimedPaidAt) {
+      set.claimedPaidAt = nowIso;
+      newlyClaimed = true;
     }
-    set.claimedPaidAt = deps.now().toISOString();
   }
-  return toSignupDto(await deps.signups.update(eventId, userId, { set }, cond.exists('PK')));
+  const updated = await deps.signups.update(eventId, userId, { set }, cond.exists('PK'));
+  if (newlyClaimed) {
+    const event = await deps.events.get(eventId);
+    if (event) {
+      await deps.publisher.publish(
+        domainEvent({
+          type: 'payment.claimed',
+          eventId,
+          userIds: [event.hostId],
+          eventVersion: event.version,
+          dedupeSuffix: `${userId}:${nowIso}`,
+          payload: {
+            playerId: userId,
+            playerName: updated.displayName,
+            ...(updated.amountOwedCents !== undefined ? { amountOwedCents: updated.amountOwedCents } : {}),
+          },
+          now,
+        }),
+      );
+    }
+  }
+  return toSignupDto(updated);
 }
 
 export async function hostRemoveSignup(deps: Deps, eventId: string, hostId: string, targetUserId: string, reason?: string): Promise<Signup> {

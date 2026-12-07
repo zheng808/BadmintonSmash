@@ -11,7 +11,7 @@ export function DateTimeField({ label, value, timezone, onChange, error }: DateT
   const theme = useTheme();
   return (
     <View style={styles.wrap}>
-      <AppText variant="label">{label}</AppText>
+      <AppText variant="label" color="text">{label}</AppText>
       <input
         type="datetime-local"
         aria-label={label}
@@ -24,14 +24,14 @@ export function DateTimeField({ label, value, timezone, onChange, error }: DateT
           borderWidth: 1,
           borderStyle: 'solid',
           borderColor: error ? theme.danger : theme.border,
-          borderRadius: Radius.md,
+          borderRadius: Radius.sm,
           paddingLeft: Spacing.md,
           paddingRight: Spacing.md,
           fontSize: 16,
           fontFamily: 'inherit',
           color: theme.text,
-          backgroundColor: theme.surface,
-          colorScheme: theme.background === '#0F1115' ? 'dark' : 'light',
+          backgroundColor: theme.surfaceAlt,
+          colorScheme: theme.bg === '#0C0D0C' ? 'dark' : 'light',
         }}
       />
       {error ? (
@@ -43,4 +43,4 @@ export function DateTimeField({ label, value, timezone, onChange, error }: DateT
   );
 }
 
-const styles = StyleSheet.create({ wrap: { gap: Spacing.xs } });
+const styles = StyleSheet.create({ wrap: { gap: Spacing.x1 + 2 } });

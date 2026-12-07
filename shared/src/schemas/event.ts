@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   Cents, Currency, EventId, EventStatus, FeeMode, IsoDateTime, MAX_CAPACITY,
-  PaymentStatus, SignupStatus, Timezone, UserId, Visibility,
+  PaymentStatus, SignupStatus, SkillLevel, Timezone, UserId, Visibility,
 } from './common';
 import { Settlement } from './settlement';
 
@@ -45,6 +45,10 @@ const eventCore = {
   signupClosesAt: IsoDateTime.optional(),
   /** Leaving later than this many hours before start is flagged as a late cancel. */
   cancelDeadlineHours: z.number().int().min(0).max(168).optional(),
+  /** Who the session is for. Informational; does not restrict sign-ups. */
+  level: SkillLevel.optional(),
+  /** Shuttlecock brand/model used, e.g. "Yonex AS-50". */
+  shuttleBrand: z.string().trim().max(60).optional(),
 };
 
 type Window = { startsAt?: string | null; endsAt?: string | null; signupOpensAt?: string | null; signupClosesAt?: string | null };
@@ -74,6 +78,8 @@ export const UpdateEventInput = z
     signupOpensAt: eventCore.signupOpensAt.nullable(),
     signupClosesAt: eventCore.signupClosesAt.nullable(),
     cancelDeadlineHours: eventCore.cancelDeadlineHours.nullable(),
+    level: eventCore.level.nullable(),
+    shuttleBrand: eventCore.shuttleBrand.nullable(),
     fee: FeeInput,
     visibility: Visibility,
   })
@@ -106,7 +112,7 @@ export type EventPublic = z.infer<typeof EventPublic>;
 export const EventSummary = Event.pick({
   eventId: true, hostId: true, hostDisplayName: true, title: true, venue: true,
   startsAt: true, endsAt: true, timezone: true, capacity: true, visibility: true,
-  status: true, fee: true, confirmedCount: true, waitlistCount: true,
+  status: true, fee: true, level: true, confirmedCount: true, waitlistCount: true,
 }).extend({
   mySignupStatus: SignupStatus.optional(),
   myAmountOwedCents: Cents.optional(),

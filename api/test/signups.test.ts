@@ -217,17 +217,53 @@ describe('host roster management', () => {
     expect((await call(ctx, 'DELETE', `/v1/events/${eventId}/signups/${victim}`, { user: 'host' })).status).toBe(409);
   });
 
-  it('player notes and claimed-paid guard', async () => {
+  it('player notes, "I\'ve paid" before settlement, and host marking paid before settlement', async () => {
     const d = await createEvent(ctx, 'host', { capacity: 4 });
-    const [p] = await users(ctx, 'n', 1);
-    await join(ctx, d.event.eventId, p!);
-    const r = await call(ctx, 'PATCH', `/v1/events/${d.event.eventId}/signups/me`, { user: p, body: { note: 'bringing a tube' } });
+    const id = d.event.eventId;
+    const [p, w] = await users(ctx, 'n', 2);
+    await join(ctx, id, p!);
+    const r = await call(ctx, 'PATCH', `/v1/events/${id}/signups/me`, { user: p, body: { note: 'bringing a tube' } });
     expect(r.body.signup.note).toBe('bringing a tube');
-    const claim = await call(ctx, 'PATCH', `/v1/events/${d.event.eventId}/signups/me`, { user: p, body: { claimedPaid: true } });
-    expect(claim.status).toBe(409);
-    const attend = await call(ctx, 'PATCH', `/v1/events/${d.event.eventId}/signups/${p}`, { user: 'host', body: { attended: false } });
+
+    // Claim with no amount known yet (settle-after, not finalised): allowed, one-time, notifies the host.
+    ctx.publisher.clear();
+    const claim = await call(ctx, 'PATCH', `/v1/events/${id}/signups/me`, { user: p, body: { claimedPaid: true } });
+    expect(claim.status, JSON.stringify(claim.body)).toBe(200);
+    expect(claim.body.signup.claimedPaidAt).toBeDefined();
+    expect(claim.body.signup.amountOwedCents).toBeUndefined();
+    const claimed = ctx.publisher.ofType('payment.claimed');
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]!.userIds).toEqual(['host']);
+    expect(claimed[0]!.payload).toEqual({ playerId: p, playerName: (await call(ctx, 'GET', '/v1/me', { user: p })).body.displayName });
+    expect(claimed[0]!.dedupeKey).toContain(`:${p}:`);
+    ctx.clock.advance(60_000);
+    const again = await call(ctx, 'PATCH', `/v1/events/${id}/signups/me`, { user: p, body: { claimedPaid: true } });
+    expect(again.status).toBe(200);
+    expect(again.body.signup.claimedPaidAt).toBe(claim.body.signup.claimedPaidAt);
+    expect(ctx.publisher.ofType('payment.claimed')).toHaveLength(1);
+
+    // Host marks paid before settlement with no fee info: status recorded, amount stays unknown.
+    const attend = await call(ctx, 'PATCH', `/v1/events/${id}/signups/${p}`, { user: 'host', body: { attended: false } });
     expect(attend.body.signup.attended).toBe(false);
-    const noAmount = await call(ctx, 'PATCH', `/v1/events/${d.event.eventId}/signups/${p}`, { user: 'host', body: { paymentStatus: 'paid' } });
-    expect(noAmount.status).toBe(409);
+    const paid = await call(ctx, 'PATCH', `/v1/events/${id}/signups/${p}`, { user: 'host', body: { paymentStatus: 'paid' } });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(200);
+    expect(paid.body.signup).toMatchObject({ paymentStatus: 'paid', paidAt: expect.any(String) });
+    expect(paid.body.signup.amountOwedCents).toBeUndefined();
+    expect(ctx.publisher.ofType('payment.recorded')).toHaveLength(1);
+    expect((await call(ctx, 'PATCH', `/v1/events/${id}/signups/me`, { user: p, body: { claimedPaid: true } })).status).toBe(409);
+    const unpaid = await call(ctx, 'PATCH', `/v1/events/${id}/signups/${p}`, { user: 'host', body: { paymentStatus: 'unpaid' } });
+    expect(unpaid.body.signup.paymentStatus).toBe('unpaid');
+    expect(unpaid.body.signup.paidAt).toBeUndefined();
+
+    // Waitlisted players cannot claim; the host's estimate fills the amount when marking paid.
+    for (let i = 0; i < 3; i++) await join(ctx, id, (await users(ctx, `fill${i}`, 1))[0]!);
+    const wl = await join(ctx, id, w!);
+    expect(wl.body.signup.status).toBe('waitlisted');
+    expect((await call(ctx, 'PATCH', `/v1/events/${id}/signups/me`, { user: w, body: { claimedPaid: true } })).status).toBe(409);
+    const est = await createEvent(ctx, 'host', { capacity: 4, fee: { mode: 'settle_after', currency: 'CAD', estimateCents: 1200 } });
+    await join(ctx, est.event.eventId, p!);
+    const paidEst = await call(ctx, 'PATCH', `/v1/events/${est.event.eventId}/signups/${p}`, { user: 'host', body: { paymentStatus: 'paid' } });
+    expect(paidEst.body.signup).toMatchObject({ paymentStatus: 'paid', amountOwedCents: 1200 });
+    ctx.clock.set('2026-11-18T18:00:00Z');
   });
 });

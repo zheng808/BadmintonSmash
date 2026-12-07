@@ -6,6 +6,7 @@ import {
   type Event,
   type FeeMode,
   type Profile,
+  type SkillLevel,
   type UpdateEventInput as UpdateEventPatch,
   type Venue,
   type Visibility,
@@ -14,8 +15,9 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useCreateEvent, useUpdateEvent } from '@/api/hooks';
+import { useEnsureIdentity } from '@/auth/identity';
 import { VenuePicker } from '@/components/VenuePicker';
-import { Banner, Button, Card, Check, Field, Segmented } from '@/components/ui';
+import { Banner, Button, Card, Check, Collapsible, Field, Segmented } from '@/components/ui';
 import { useT } from '@/i18n';
 import { addHoursIso, deviceTimezone, isoToZonedLocal, nextRoundHourIso, zonedLocalToIso } from '@/lib/datetime';
 import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
@@ -30,6 +32,8 @@ interface FormState {
   timezone: string;
   capacity: string;
   courts: string;
+  level: SkillLevel | '';
+  shuttleBrand: string;
   visibility: Visibility;
   useWindow: boolean;
   signupOpensAt?: string;
@@ -54,6 +58,8 @@ function defaults(me: Profile | undefined): FormState {
     timezone: me?.eventDefaults?.timezone ?? deviceTimezone(),
     capacity: '12',
     courts: '',
+    level: '',
+    shuttleBrand: '',
     visibility: 'link',
     useWindow: false,
     cancelDeadlineHours: '',
@@ -76,6 +82,8 @@ function fromEvent(e: Event): FormState {
     timezone: e.timezone,
     capacity: String(e.capacity),
     courts: e.courts ? String(e.courts) : '',
+    level: e.level ?? '',
+    shuttleBrand: e.shuttleBrand ?? '',
     visibility: e.visibility,
     useWindow: !!(e.signupOpensAt || e.signupClosesAt),
     signupOpensAt: e.signupOpensAt,
@@ -92,13 +100,15 @@ function fromEvent(e: Event): FormState {
 
 const INT = /^\d+$/;
 /** Optional fields the PATCH contract clears with `null`. */
-const NULLABLE_ON_UPDATE = new Set(['description', 'courts', 'signupOpensAt', 'signupClosesAt', 'cancelDeadlineHours']);
+const NULLABLE_ON_UPDATE = new Set(['description', 'courts', 'level', 'shuttleBrand', 'signupOpensAt', 'signupClosesAt', 'cancelDeadlineHours']);
 
 export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; initial?: Event; me?: Profile }) {
   const t = useT();
   const navigate = useNavigate();
   const [s, setS] = useState<FormState>(() => (initial ? fromEvent(initial) : defaults(me)));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [advanced, setAdvanced] = useState(mode === 'edit');
+  const ensure = useEnsureIdentity();
   const create = useCreateEvent();
   const update = useUpdateEvent(initial?.eventId ?? '');
   const busy = create.isPending || update.isPending;
@@ -145,6 +155,8 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
       timezone: s.timezone.trim(),
       capacity: Number(s.capacity),
       courts: s.courts ? Number(s.courts) : undefined,
+      level: s.level || undefined,
+      shuttleBrand: s.shuttleBrand.trim() || undefined,
       visibility: s.visibility,
       signupOpensAt: s.useWindow ? s.signupOpensAt : undefined,
       signupClosesAt: s.useWindow ? s.signupClosesAt : undefined,
@@ -155,10 +167,12 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
     };
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const candidate = buildCandidate();
     if (!candidate) return;
+    // Nobody logs in up front: a signed-out host picks a nickname here and the save continues.
+    if (!(await ensure())) return;
     if (mode === 'create') {
       const parsed = CreateEventInput.safeParse(candidate);
       if (!parsed.success) {
@@ -166,7 +180,8 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         return;
       }
       setErrors({});
-      create.mutate(parsed.data, { onSuccess: (d) => navigate(`/e/${d.event.eventId}`, { replace: true }) });
+      // Land on the share kit: the link and the 接龙 text are what the host needs next.
+      create.mutate(parsed.data, { onSuccess: (d) => navigate(`/e/${d.event.eventId}/share`, { replace: true }) });
       return;
     }
     if (!initial) return;
@@ -182,6 +197,8 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
       timezone: initial.timezone,
       capacity: initial.capacity,
       courts: initial.courts,
+      level: initial.level,
+      shuttleBrand: initial.shuttleBrand,
       visibility: initial.visibility,
       signupOpensAt: initial.signupOpensAt,
       signupClosesAt: initial.signupClosesAt,
@@ -210,7 +227,7 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
   };
 
   return (
-    <form className="stack" onSubmit={submit}>
+    <form className="stack" onSubmit={(e) => void submit(e)}>
       <h1>{mode === 'create' ? t.form.newEvent : t.form.editEvent}</h1>
       {error ? <Banner tone="error">{errorMessage(error)}</Banner> : null}
       <Card>
@@ -221,6 +238,18 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         <Field label={t.form.description} optional={t.common.optional} error={errors.description}>
           <textarea className="input" value={s.description} maxLength={2000} onChange={(e) => set('description', e.target.value)} />
         </Field>
+      </Card>
+      <Card>
+        <h2>{t.form.sections.when}</h2>
+        <VenuePicker value={s.venue} onChange={(v) => set('venue', v)} error={errors.venue} />
+        {dateField(t.form.startsAt, 'startsAt')}
+        {dateField(t.form.endsAt, 'endsAt')}
+        <Field label={t.form.timezone} error={errors.timezone}>
+          <input className="input" value={s.timezone} autoCapitalize="none" onChange={(e) => set('timezone', e.target.value)} />
+        </Field>
+      </Card>
+      <Card>
+        <h2>{t.form.sections.signups}</h2>
         <div className="row">
           <Field label={t.form.capacity} error={errors.capacity}>
             <input className="input" inputMode="numeric" value={s.capacity} onChange={(e) => set('capacity', e.target.value)} />
@@ -229,21 +258,34 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
             <input className="input" inputMode="numeric" value={s.courts} onChange={(e) => set('courts', e.target.value)} />
           </Field>
         </div>
+        <Segmented
+          label={t.form.fee}
+          value={s.feeMode}
+          onChange={(v) => set('feeMode', v)}
+          options={[
+            { value: 'settle_after', label: t.form.feeSettleAfter },
+            { value: 'fixed', label: t.form.feeFixed },
+          ]}
+        />
+        <Segmented label={t.form.currency} value={s.currency} onChange={(v) => set('currency', v)} options={Currency.options.map((c) => ({ value: c, label: c }))} />
+        {s.feeMode === 'fixed' ? moneyField(t.form.fixedAmount, 'fixedAmount') : moneyField(t.form.estimate, 'estimate', true)}
+        {mode === 'create' ? <Check label={t.form.hostIsPlaying} checked={s.hostIsPlaying} onChange={(v) => set('hostIsPlaying', v)} /> : null}
       </Card>
-      <Card>
-        <h2>{t.form.sections.venue}</h2>
-        <VenuePicker value={s.venue} onChange={(v) => set('venue', v)} error={errors.venue} />
-      </Card>
-      <Card>
-        <h2>{t.form.sections.when}</h2>
-        <Field label={t.form.timezone} error={errors.timezone}>
-          <input className="input" value={s.timezone} autoCapitalize="none" onChange={(e) => set('timezone', e.target.value)} />
+      <Collapsible title={t.form.sections.advanced} open={advanced} onToggle={() => setAdvanced((v) => !v)}>
+        <Segmented
+          label={t.form.level}
+          value={s.level}
+          onChange={(v) => set('level', v)}
+          options={[
+            { value: '', label: t.level.notSet },
+            { value: 'beginner', label: t.level.beginner },
+            { value: 'intermediate', label: t.level.intermediate },
+            { value: 'advanced', label: t.level.advanced },
+          ]}
+        />
+        <Field label={t.form.shuttleBrand} optional={t.common.optional} error={errors.shuttleBrand}>
+          <input className="input" value={s.shuttleBrand} maxLength={60} placeholder="Yonex AS-50" onChange={(e) => set('shuttleBrand', e.target.value)} />
         </Field>
-        {dateField(t.form.startsAt, 'startsAt')}
-        {dateField(t.form.endsAt, 'endsAt')}
-      </Card>
-      <Card>
-        <h2>{t.form.sections.signups}</h2>
         <Segmented
           label={t.form.visibility}
           value={s.visibility}
@@ -263,24 +305,9 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         <Field label={t.form.cancelDeadline} optional={t.common.optional} error={errors.cancelDeadlineHours}>
           <input className="input" inputMode="numeric" value={s.cancelDeadlineHours} onChange={(e) => set('cancelDeadlineHours', e.target.value)} />
         </Field>
-        {mode === 'create' ? <Check label={t.form.hostIsPlaying} checked={s.hostIsPlaying} onChange={(v) => set('hostIsPlaying', v)} /> : null}
-      </Card>
-      <Card>
-        <h2>{t.form.sections.fee}</h2>
-        <Segmented
-          label={t.form.fee}
-          value={s.feeMode}
-          onChange={(v) => set('feeMode', v)}
-          options={[
-            { value: 'settle_after', label: t.form.feeSettleAfter },
-            { value: 'fixed', label: t.form.feeFixed },
-          ]}
-        />
-        <Segmented label={t.form.currency} value={s.currency} onChange={(v) => set('currency', v)} options={Currency.options.map((c) => ({ value: c, label: c }))} />
-        {s.feeMode === 'fixed' ? moneyField(t.form.fixedAmount, 'fixedAmount') : moneyField(t.form.estimate, 'estimate', true)}
         {mode === 'create' ? <Check label={t.form.draft} checked={s.draft} onChange={(v) => set('draft', v)} /> : null}
-      </Card>
-      <Button type="submit" block loading={busy}>
+      </Collapsible>
+      <Button type="submit" block large loading={busy}>
         {mode === 'create' ? t.form.create : t.form.saveChanges}
       </Button>
     </form>

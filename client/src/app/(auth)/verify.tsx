@@ -1,5 +1,6 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { describeAuthError, resendCode, submitCode, type CodeMode } from '@/auth/auth';
 import { applyPendingDisplayName } from '@/auth/bootstrap';
@@ -10,6 +11,7 @@ import { useDialog } from '@/components/Dialog';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { Screen } from '@/components/Screen';
 import { TextField } from '@/components/TextField';
+import { Spacing } from '@/constants/theme';
 import { useT } from '@/i18n';
 
 export default function VerifyCodeScreen() {
@@ -60,9 +62,11 @@ export default function VerifyCodeScreen() {
 
   return (
     <Screen>
-      <AppText variant="title">{t.auth.verify}</AppText>
-      <AppText variant="secondary">{t.auth.codeSentTo(email)}</AppText>
-      <AppText variant="small">{t.auth.verifyHint}</AppText>
+      <View style={styles.hero}>
+        <AppText variant="title">{t.auth.verify}</AppText>
+        <AppText variant="secondary">{t.auth.codeSentTo(email)}</AppText>
+        <AppText variant="caption">{t.auth.verifyHint}</AppText>
+      </View>
       {error ? <ErrorBanner message={error} /> : null}
       <TextField
         label={t.auth.code}
@@ -75,9 +79,16 @@ export default function VerifyCodeScreen() {
         autoFocus
         onSubmitEditing={() => void submit()}
       />
-      <Button title={t.auth.continue} onPress={() => void submit()} loading={busy} disabled={code.trim().length < 4} />
-      <Button title={t.auth.resendCode} variant="ghost" onPress={() => void resend()} disabled={busy} />
-      <Button title={t.auth.changeEmail} variant="ghost" onPress={() => router.replace({ pathname: '/(auth)/sign-in', params: { email, redirect: params.redirect ?? '' } })} />
+      <Button title={t.auth.continue} fullWidth onPress={() => void submit()} loading={busy} disabled={code.trim().length < 4} />
+      <View style={styles.links}>
+        <Button title={t.auth.resendCode} variant="ghost" size="sm" onPress={() => void resend()} disabled={busy} />
+        <Button title={t.auth.changeEmail} variant="ghost" size="sm" onPress={() => router.replace({ pathname: '/(auth)/sign-in', params: { email, redirect: params.redirect ?? '' } })} />
+      </View>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  hero: { paddingTop: Spacing.x2, gap: Spacing.x2 },
+  links: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: Spacing.x2 },
+});

@@ -21,6 +21,10 @@ export type SignupStatus = z.infer<typeof SignupStatus>;
 export const PaymentStatus = z.enum(['unpaid', 'paid', 'waived']);
 export type PaymentStatus = z.infer<typeof PaymentStatus>;
 
+/** Optional self-declared player level; also used by hosts to tag who a session is for. */
+export const SkillLevel = z.enum(['beginner', 'intermediate', 'advanced']);
+export type SkillLevel = z.infer<typeof SkillLevel>;
+
 /** ISO 8601 date-time with offset or Z, e.g. 2026-11-20T02:00:00Z */
 export const IsoDateTime = z.iso.datetime({ offset: true });
 

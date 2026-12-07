@@ -25,9 +25,9 @@ export function formatTime(iso: string, timezone: string, locale?: UiLocale): st
 }
 
 export function formatDate(iso: string, timezone: string, locale?: UiLocale): string {
-  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: timezone, weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }).format(
-    new Date(iso),
-  );
+  const d = new Date(iso);
+  const sameYear = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric' }).format(d) === new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric' }).format(new Date());
+  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: timezone, weekday: 'short', ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric' }).format(d);
 }
 
 /** "Thu, Nov 20 · 7:00–9:00 PM" */
@@ -43,4 +43,15 @@ export function parseMoney(input: string): number | undefined {
 
 export function centsToInput(cents: number | undefined): string {
   return cents === undefined ? '' : (cents / 100).toFixed(2);
+}
+
+/** Pieces for the event-card date block, in the event's time zone. */
+export function formatDateParts(iso: string, timezone: string, locale?: UiLocale): { weekday: string; day: string; month: string } {
+  const d = new Date(iso);
+  const l = intlLocale(locale);
+  return {
+    weekday: new Intl.DateTimeFormat(l, { timeZone: timezone, weekday: 'short' }).format(d),
+    day: new Intl.DateTimeFormat('en-CA', { timeZone: timezone, day: 'numeric' }).format(d),
+    month: new Intl.DateTimeFormat(l, { timeZone: timezone, month: 'short' }).format(d),
+  };
 }

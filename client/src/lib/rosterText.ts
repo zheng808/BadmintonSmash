@@ -19,8 +19,15 @@ export interface RosterTextInput {
   waitlist: readonly string[];
   /** Defaults to the bilingual "候补 / Waitlist:" header. */
   waitlistHeader?: string;
-  /** Optional trailing line, e.g. the share link. */
+  /** Optional line before the footer, e.g. "还剩 3 位" or "已满 · 候补 2 人". */
+  summaryLine?: string;
+  /** Optional trailing line, e.g. "报名 👉 <link>". */
   footer?: string;
+}
+
+/** Name as it appears in the 接龙 text: paid players get a ✅. */
+export function rosterName(s: { displayName: string; paymentStatus?: string }): string {
+  return s.paymentStatus === 'paid' ? `${s.displayName} ✅` : s.displayName;
 }
 
 export function buildRosterText(input: RosterTextInput): string {
@@ -37,6 +44,9 @@ export function buildRosterText(input: RosterTextInput): string {
     lines.push('', input.waitlistHeader ?? '候补 / Waitlist:');
     input.waitlist.forEach((name, i) => lines.push(`${i + 1}. ${name}`));
   }
-  if (input.footer) lines.push('', input.footer);
+  // The tail is the recruiting part: how many spots are open, then where to sign up.
+  if (input.summaryLine || input.footer) lines.push('');
+  if (input.summaryLine) lines.push(input.summaryLine);
+  if (input.footer) lines.push(input.footer);
   return lines.join('\n');
 }

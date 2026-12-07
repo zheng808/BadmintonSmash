@@ -1,8 +1,9 @@
 import { SettlementInput, computeSettlement, type Signup, type SignupPublic } from '@badmintonsmash/shared';
 import { useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 
 import { useEvent, useFinalize, useSettlement } from '@/api/hooks';
+import { StickyBar } from '@/components/StickyBar';
 import { useToast } from '@/components/Toast';
 import { Banner, Button, Card, Check, Field, Segmented, Spinner } from '@/components/ui';
 import { useLocale, useT } from '@/i18n';
@@ -46,7 +47,7 @@ export function SettlePage() {
 
   if (q.isPending || (isHost && existing.isPending)) return <Spinner />;
   if (q.error) return <Banner tone="error">{errorMessage(q.error)}</Banner>;
-  if (!detail || !detail.me.isHost) return <Banner tone="error">{t.event.publicView}</Banner>;
+  if (!detail || !detail.me.isHost) return <Navigate to={`/e/${id}`} replace />;
   const { event } = detail;
   const currency = event.fee.currency;
   const started = Date.parse(event.startsAt) <= Date.now();
@@ -115,6 +116,31 @@ export function SettlePage() {
         {t.settle.title} · <Link to={`/e/${event.eventId}`}>{event.title}</Link>
       </h1>
       <p className="muted small">{t.settle.intro}</p>
+      {preview ? (
+        <Card>
+          <h2>{t.settle.preview}</h2>
+          <div className="list">
+            <div className="item">
+              <span className="grow">{t.settle.total}</span>
+              <strong className="num">{formatCents(preview.totalCents, currency, locale)}</strong>
+            </div>
+            <div className="item">
+              <span className="grow">{t.settle.payerCount}</span>
+              <strong className="num">{preview.payerCount}</strong>
+            </div>
+            <div className="item">
+              <span className="grow">{t.settle.perPlayer}</span>
+              <strong className="num">{formatCents(preview.perPlayerCents, currency, locale)}</strong>
+            </div>
+            {preview.surplusCents !== 0 ? (
+              <div className="item">
+                <span className="grow">{t.settle.surplus}</span>
+                <span className="num">{formatCents(preview.surplusCents, currency, locale)}</span>
+              </div>
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
       {!started ? <Banner>{t.settle.notStarted}</Banner> : null}
       {settlement ? (
         <Banner tone="ok">
@@ -167,34 +193,13 @@ export function SettlePage() {
           </Field>
         ) : null}
       </Card>
-      {preview ? (
-        <Card>
-          <h2>{t.settle.preview}</h2>
-          <div className="list">
-            <div className="item">
-              <span className="grow">{t.settle.total}</span>
-              <strong>{formatCents(preview.totalCents, currency, locale)}</strong>
-            </div>
-            <div className="item">
-              <span className="grow">{t.settle.payerCount}</span>
-              <strong>{preview.payerCount}</strong>
-            </div>
-            <div className="item">
-              <span className="grow">{t.settle.perPlayer}</span>
-              <strong>{formatCents(preview.perPlayerCents, currency, locale)}</strong>
-            </div>
-            {preview.surplusCents !== 0 ? (
-              <div className="item">
-                <span className="grow">{t.settle.surplus}</span>
-                <span>{formatCents(preview.surplusCents, currency, locale)}</span>
-              </div>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-      <Button block loading={finalize.isPending} disabled={!started || !preview || preview.payerCount === 0} onClick={run}>
-        {t.settle.finalize}
-      </Button>
+      <StickyBar
+        title={preview ? `${t.settle.perPlayer} ${formatCents(preview.perPlayerCents, currency, locale)}` : t.settle.preview}
+        helper={preview ? `${t.settle.total} ${formatCents(preview.totalCents, currency, locale)} · ${t.settle.payerCount} ${preview.payerCount}` : undefined}>
+        <Button large loading={finalize.isPending} disabled={!started || !preview || preview.payerCount === 0} onClick={run}>
+          {t.settle.finalize}
+        </Button>
+      </StickyBar>
     </div>
   );
 }

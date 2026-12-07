@@ -33,7 +33,7 @@ describe('notifier', () => {
     expect(out.batchItemFailures).toEqual([]);
     expect(sender.sent).toHaveLength(1);
     expect(sender.sent[0]!.to).toBe('p1@test.dev');
-    expect(sender.sent[0]!.subject).toBe("You're in: Thursday drop-in / 报名成功：Thursday drop-in");
+    expect(sender.sent[0]!.subject).toBe("报名成功：Thursday drop-in / You're in: Thursday drop-in");
     expect(sender.sent[0]!.text).toContain('Richmond Oval');
     expect(sender.sent[0]!.text).toContain(`https://smash.test/e/${eventId}`);
     expect(sender.sent[0]!.html).toContain('<p>');
@@ -66,6 +66,43 @@ describe('notifier', () => {
     const retry = await handler(sqs(bad));
     expect(retry.batchItemFailures).toEqual([]);
     expect(sender.sent.map((e) => e.to)).toEqual(['p2@test.dev', 'p1@test.dev']);
+  });
+
+  it('emails the host when a player claims a payment, and skips hosts without an email', async () => {
+    const sender = new MemorySender();
+    const handler = createNotifierHandler(ctx.deps, sender);
+    ctx.publisher.clear();
+    const claim = await call(ctx, 'PATCH', `/v1/events/${eventId}/signups/me`, { user: 'p1', body: { claimedPaid: true } });
+    expect(claim.status, JSON.stringify(claim.body)).toBe(200);
+    const msg = ctx.publisher.ofType('payment.claimed').at(-1)!;
+    expect(msg.userIds).toEqual(['host']);
+    const out = await handler(sqs(msg));
+    expect(out.batchItemFailures).toEqual([]);
+    expect(sender.sent).toHaveLength(1);
+    expect(sender.sent[0]!.to).toBe('host@test.dev');
+    expect(sender.sent[0]!.subject).toBe('p1 标记已付款，请确认：Thursday drop-in / p1 says they paid, please confirm: Thursday drop-in');
+    expect(sender.sent[0]!.text).toContain(`https://smash.test/e/${eventId}/roster`);
+    await handler(sqs(msg));
+    expect(sender.sent).toHaveLength(1);
+    // Opted-out hosts do not get this non-essential mail.
+    await call(ctx, 'PUT', '/v1/me', { user: 'host', body: { displayName: 'Host', notificationPrefs: { emailNonEssential: false } } });
+    await call(ctx, 'PATCH', `/v1/events/${eventId}/signups/me`, { user: 'p2', body: { claimedPaid: true } });
+    await handler(sqs(ctx.publisher.ofType('payment.claimed').at(-1)!));
+    expect(sender.sent).toHaveLength(1);
+    await call(ctx, 'PUT', '/v1/me', { user: 'host', body: { displayName: 'Host', notificationPrefs: { emailNonEssential: true } } });
+
+    // A guest host (no email) is skipped without failing the batch.
+    const nowIso = ctx.clock.now.toISOString();
+    await ctx.deps.users.create({ userId: 'ghost', displayName: 'Ghost', paymentHandles: {}, notificationPrefs: { emailNonEssential: true }, eventDefaults: {}, createdAt: nowIso, updatedAt: nowIso });
+    const ghostEvent = (await createEvent(ctx, 'ghost', { capacity: 3 })).event.eventId;
+    await join(ctx, ghostEvent, 'p1');
+    ctx.publisher.clear();
+    await call(ctx, 'PATCH', `/v1/events/${ghostEvent}/signups/me`, { user: 'p1', body: { claimedPaid: true } });
+    const ghostMsg = ctx.publisher.ofType('payment.claimed').at(-1)!;
+    expect(ghostMsg.userIds).toEqual(['ghost']);
+    const skipped = await handler(sqs(ghostMsg));
+    expect(skipped.batchItemFailures).toEqual([]);
+    expect(sender.sent).toHaveLength(1);
   });
 
   it('includes the waitlist position and payment amounts from current state', async () => {

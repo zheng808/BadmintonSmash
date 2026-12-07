@@ -51,12 +51,12 @@ export function DateTimeField({ label, value, timezone, onChange, error, placeho
 
   return (
     <View style={styles.wrap}>
-      <AppText variant="label">{label}</AppText>
+      <AppText variant="label" color="text">{label}</AppText>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${display}`}
         onPress={() => (Platform.OS === 'android' ? openAndroid() : setOpen((v) => !v))}
-        style={[styles.field, { backgroundColor: theme.surface, borderColor: error ? theme.danger : theme.border }]}>
+        style={[styles.field, { backgroundColor: theme.surfaceAlt, borderColor: error ? theme.danger : theme.border }]}>
         <AppText color={value ? 'text' : 'textSecondary'}>{display}</AppText>
       </Pressable>
       {open && Platform.OS === 'ios' ? (
@@ -78,6 +78,6 @@ export function DateTimeField({ label, value, timezone, onChange, error, placeho
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: Spacing.xs },
-  field: { minHeight: 48, borderWidth: 1, borderRadius: Radius.md, paddingHorizontal: Spacing.md, justifyContent: 'center' },
+  wrap: { gap: Spacing.x1 + 2 },
+  field: { minHeight: 48, borderWidth: 1, borderRadius: Radius.sm, paddingHorizontal: Spacing.x3, justifyContent: 'center' },
 });

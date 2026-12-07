@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api } from '@/api/client';
 import { oauthEnabled } from '@/auth/amplify';
@@ -10,6 +10,17 @@ import { Banner, Button, Field } from '@/components/ui';
 import { useT } from '@/i18n';
 
 type Step = { kind: 'email' } | { kind: 'code'; mode: CodeMode };
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Chinese keyboards (common inside WeChat) often produce full-width ＠ and ．; normalise before validating. */
+function normalizeEmail(raw: string): string {
+  return raw
+    .replace(/＠/g, '@')
+    .replace(/[．。]/g, '.')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
 
 export function SignInPage() {
   const t = useT();
@@ -47,8 +58,11 @@ export function SignInPage() {
 
   const sendCode = async (e: FormEvent) => {
     e.preventDefault();
-    const addr = email.trim().toLowerCase();
-    if (!addr) return;
+    const addr = normalizeEmail(email);
+    if (!EMAIL_RE.test(addr)) {
+      setError(t.auth.errors.invalidEmail);
+      return;
+    }
     setError(undefined);
     setBusy(true);
     try {
@@ -68,7 +82,7 @@ export function SignInPage() {
     setError(undefined);
     setBusy(true);
     try {
-      const r = await confirmEmailCode(email.trim().toLowerCase(), code.trim(), step.mode);
+      const r = await confirmEmailCode(normalizeEmail(email), code.trim(), step.mode);
       if (r === 'done') {
         await finish();
       } else {
@@ -87,7 +101,7 @@ export function SignInPage() {
     if (step.kind !== 'code') return;
     setError(undefined);
     try {
-      await resendEmailCode(email.trim().toLowerCase(), step.mode);
+      await resendEmailCode(normalizeEmail(email), step.mode);
       toast(t.auth.codeSent);
     } catch (err) {
       fail(err);
@@ -97,10 +111,10 @@ export function SignInPage() {
   if (step.kind === 'code') {
     const isNew = step.mode === 'signup';
     return (
-      <form className="stack" onSubmit={confirm}>
-        <div className="hero">
+      <form className="stack" onSubmit={confirm} noValidate>
+        <div className="hero-intro">
           <h1>{t.auth.codeTitle}</h1>
-          <p className="muted">{isNew ? t.auth.codeHintSignup(email.trim()) : t.auth.codeHintSignin(email.trim())}</p>
+          <p className="muted">{isNew ? t.auth.codeHintSignup(normalizeEmail(email)) : t.auth.codeHintSignin(normalizeEmail(email))}</p>
         </div>
         {error ? <Banner tone="error">{error}</Banner> : null}
         {isNew ? (
@@ -135,16 +149,19 @@ export function SignInPage() {
   }
 
   return (
-    <form className="stack" onSubmit={sendCode}>
-      <div className="hero">
-        <h1>{t.appName}</h1>
+    <form className="stack" onSubmit={sendCode} noValidate>
+      <div className="hero-intro">
+        <h1>{t.auth.signIn}</h1>
         <p className="muted">{t.auth.emailHint}</p>
+        <p className="muted small">
+          {t.auth.noAccountNeeded} <Link to="/explore">{t.auth.browseSessions}</Link>
+        </p>
       </div>
       {error ? <Banner tone="error">{error}</Banner> : null}
       <Field label={t.auth.email}>
         <input className="input" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" value={email} onChange={(e) => setEmail(e.target.value)} />
       </Field>
-      <Button type="submit" block loading={busy} disabled={!/^\S+@\S+\.\S+$/.test(email.trim())}>
+      <Button type="submit" block loading={busy} disabled={!email.trim()}>
         {t.auth.continueWithEmail}
       </Button>
       {oauthEnabled && !inWeChat ? (

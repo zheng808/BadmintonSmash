@@ -1,8 +1,17 @@
 name: Deploy
 
+# Manual for now: the live dev environment was deployed with per-environment flags (Cognito domain
+# prefix, Google secret, custom domain, SES sender). Run this only after the repository variables
+# below are set to the same values; a push-triggered deploy with different flags would replace the
+# Cognito hosted domain and break Google sign-in.
 on:
-  push:
-    branches: [main, develop]
+  workflow_dispatch:
+    inputs:
+      env:
+        description: Environment to deploy
+        type: choice
+        options: [dev, prod]
+        required: true
 
 permissions:
   id-token: write
@@ -16,9 +25,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+    environment: ${{ inputs.env }}
     env:
-      ENV_NAME: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
+      ENV_NAME: ${{ inputs.env }}
       AWS_REGION: ${{ vars.AWS_REGION }}
       CDK_REGION: ${{ vars.AWS_REGION }}
     steps:
@@ -41,6 +50,11 @@ jobs:
             -c region="${AWS_REGION}" \
             -c senderEmail="${{ vars.SENDER_EMAIL }}" \
             -c alarmEmail="${{ vars.ALARM_EMAIL }}" \
+            ${{ vars.COGNITO_DOMAIN_PREFIX && format('-c cognitoDomainPrefix={0}', vars.COGNITO_DOMAIN_PREFIX) || '' }} \
+            ${{ vars.GOOGLE_SECRET_NAME && format('-c googleSecretName={0}', vars.GOOGLE_SECRET_NAME) || '' }} \
+            ${{ vars.COGNITO_SES_EMAIL && format('-c cognitoSesEmail={0}', vars.COGNITO_SES_EMAIL) || '' }} \
+            ${{ vars.HOSTED_ZONE_NAME && format('-c hostedZoneName={0}', vars.HOSTED_ZONE_NAME) || '' }} \
+            ${{ vars.ADDITIONAL_DOMAINS && format('-c additionalDomains={0}', vars.ADDITIONAL_DOMAINS) || '' }} \
             ${{ vars.WEB_DOMAIN && format('-c domain={0}', vars.WEB_DOMAIN) || '' }} \
             ${{ vars.HOSTED_ZONE_ID && format('-c hostedZoneId={0}', vars.HOSTED_ZONE_ID) || '' }} \
             ${{ vars.CERTIFICATE_ARN && format('-c certificateArn={0}', vars.CERTIFICATE_ARN) || '' }}

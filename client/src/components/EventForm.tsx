@@ -6,23 +6,31 @@ import {
   type Event,
   type FeeMode,
   type Profile,
+  type SkillLevel,
   UpdateEventInput,
   type UpdateEventInput as UpdateEventPatch,
   type Visibility,
 } from '@badmintonsmash/shared';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import { useCreateEvent, useUpdateEvent } from '@/api/hooks';
+import { useEnsureIdentity } from '@/auth/useEnsureIdentity';
 import { Button } from '@/components/Button';
 import { DateTimeField } from '@/components/DateTimeField';
+import { Disclosure } from '@/components/Disclosure';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { FormSection } from '@/components/FormSection';
+import { LEVEL_OPTIONS } from '@/components/LevelChip';
 import { MoneyField } from '@/components/MoneyField';
+import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
+import { StickyActionBar } from '@/components/StickyActionBar';
 import { SwitchRow } from '@/components/SwitchRow';
 import { TextField } from '@/components/TextField';
 import { VenuePicker, type VenueValue } from '@/components/VenuePicker';
+import { StickyBarHeight, Spacing } from '@/constants/theme';
 import { useT } from '@/i18n';
 import { addHoursIso, nextRoundHour } from '@/lib/datetime';
 import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
@@ -36,6 +44,8 @@ interface FormState {
   timezone: string;
   capacity: string;
   courts: string;
+  level: SkillLevel | '';
+  shuttleBrand: string;
   visibility: Visibility;
   useWindow: boolean;
   signupOpensAt?: string;
@@ -60,6 +70,8 @@ function defaults(me: Profile | undefined): FormState {
     timezone: me?.eventDefaults?.timezone ?? deviceTimezone(),
     capacity: '12',
     courts: '',
+    level: '',
+    shuttleBrand: '',
     visibility: 'link',
     useWindow: false,
     cancelDeadlineHours: '',
@@ -80,6 +92,8 @@ function fromEvent(e: Event, keepDates: boolean): FormState {
     timezone: e.timezone,
     capacity: String(e.capacity),
     courts: e.courts ? String(e.courts) : '',
+    level: e.level ?? '',
+    shuttleBrand: e.shuttleBrand ?? '',
     visibility: e.visibility,
     useWindow: !!(e.signupOpensAt || e.signupClosesAt),
     signupOpensAt: keepDates ? e.signupOpensAt : undefined,
@@ -96,7 +110,7 @@ function fromEvent(e: Event, keepDates: boolean): FormState {
 
 const INT = /^\d+$/;
 /** Optional fields the PATCH contract clears with `null`. */
-const NULLABLE_ON_UPDATE = new Set(['description', 'courts', 'signupOpensAt', 'signupClosesAt', 'cancelDeadlineHours']);
+const NULLABLE_ON_UPDATE = new Set(['description', 'courts', 'level', 'shuttleBrand', 'signupOpensAt', 'signupClosesAt', 'cancelDeadlineHours']);
 
 interface EventFormProps {
   mode: 'create' | 'edit';
@@ -111,7 +125,9 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useCreateEvent();
   const update = useUpdateEvent(initial?.eventId ?? '');
-  const busy = create.isPending || update.isPending;
+  const ensure = useEnsureIdentity();
+  const [ensuring, setEnsuring] = useState(false);
+  const busy = create.isPending || update.isPending || ensuring;
   const error = create.error ?? update.error;
 
   // Late-arriving defaults (profile) or duplicate source.
@@ -153,6 +169,8 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
       timezone: s.timezone.trim(),
       capacity: Number(s.capacity),
       courts: s.courts ? Number(s.courts) : undefined,
+      level: s.level || undefined,
+      shuttleBrand: s.shuttleBrand.trim() || undefined,
       visibility: s.visibility,
       signupOpensAt: s.useWindow ? s.signupOpensAt : undefined,
       signupClosesAt: s.useWindow ? s.signupClosesAt : undefined,
@@ -168,7 +186,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
     };
   };
 
-  const submit = () => {
+  const submit = async () => {
     const candidate = buildCandidate();
     if (!candidate) return;
     if (mode === 'create') {
@@ -178,7 +196,12 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
         return;
       }
       setErrors({});
-      create.mutate(parsed.data, { onSuccess: (d) => router.replace({ pathname: '/e/[id]', params: { id: d.event.eventId } }) });
+      // Nickname-first: a signed-out visitor becomes a guest here, then creates as that user.
+      setEnsuring(true);
+      const ok = await ensure().finally(() => setEnsuring(false));
+      if (!ok) return;
+      // Land on the share kit: the link and the 接龙 text are what the host needs next.
+      create.mutate(parsed.data, { onSuccess: (d) => router.replace({ pathname: '/e/[id]/share', params: { id: d.event.eventId } }) });
       return;
     }
     if (!initial) return;
@@ -194,6 +217,8 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
       timezone: initial.timezone,
       capacity: initial.capacity,
       courts: initial.courts,
+      level: initial.level,
+      shuttleBrand: initial.shuttleBrand,
       visibility: initial.visibility,
       signupOpensAt: initial.signupOpensAt,
       signupClosesAt: initial.signupClosesAt,
@@ -224,71 +249,98 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
 
   const fieldError = (key: string) => errors[key] ?? (errors.fee && key === 'fee' ? errors.fee : undefined);
 
+  const levelOptions = [{ value: '' as SkillLevel | '', label: t.level.notSet }, ...LEVEL_OPTIONS.map((l) => ({ value: l as SkillLevel | '', label: t.level[l] }))];
+
   return (
-    <>
-      {error ? <ErrorBanner message={errorMessage(error)} /> : null}
-      <FormSection title={t.form.sections.basics}>
-        <TextField label={t.form.title} value={s.title} onChangeText={(v) => set('title', v)} error={fieldError('title')} maxLength={80} />
-        <TextField label={t.form.description} value={s.description} onChangeText={(v) => set('description', v)} error={fieldError('description')} multiline optional={t.common.optional} />
-        <VenuePicker value={s.venue} onChange={(v) => set('venue', v)} error={fieldError('venue')} />
-        <TextField label={t.form.capacity} value={s.capacity} onChangeText={(v) => set('capacity', v)} keyboardType="number-pad" error={fieldError('capacity')} />
-        <TextField label={t.form.courts} value={s.courts} onChangeText={(v) => set('courts', v)} keyboardType="number-pad" error={fieldError('courts')} optional={t.common.optional} />
-      </FormSection>
+    <View style={styles.root}>
+      <Screen bottomInset={StickyBarHeight}>
+        {error ? <ErrorBanner message={errorMessage(error)} /> : null}
 
-      <FormSection title={t.form.sections.when}>
-        <TextField label={t.form.timezone} value={s.timezone} onChangeText={(v) => set('timezone', v)} autoCapitalize="none" error={fieldError('timezone')} />
-        <DateTimeField label={t.form.startsAt} value={s.startsAt} timezone={s.timezone} onChange={(v) => set('startsAt', v)} error={fieldError('startsAt')} />
-        <DateTimeField label={t.form.endsAt} value={s.endsAt} timezone={s.timezone} onChange={(v) => set('endsAt', v)} error={fieldError('endsAt')} />
-      </FormSection>
+        <FormSection title={t.form.sections.basics}>
+          <TextField label={t.form.title} value={s.title} onChangeText={(v) => set('title', v)} error={fieldError('title')} maxLength={80} />
+          <TextField label={t.form.description} value={s.description} onChangeText={(v) => set('description', v)} error={fieldError('description')} multiline optional={t.common.optional} />
+          <VenuePicker value={s.venue} onChange={(v) => set('venue', v)} error={fieldError('venue')} />
+        </FormSection>
 
-      <FormSection title={t.form.sections.signups}>
-        <SegmentedControl
-          label={t.form.visibility}
-          options={[
-            { value: 'link', label: t.form.visibilityLink },
-            { value: 'public', label: t.form.visibilityPublic },
-          ]}
-          value={s.visibility}
-          onChange={(v) => set('visibility', v)}
-        />
-        <SwitchRow label={t.form.useWindow} value={s.useWindow} onChange={(v) => set('useWindow', v)} />
-        {s.useWindow ? (
-          <>
-            <DateTimeField label={t.form.signupOpensAt} value={s.signupOpensAt} timezone={s.timezone} onChange={(v) => set('signupOpensAt', v)} error={fieldError('signupOpensAt')} />
-            <DateTimeField label={t.form.signupClosesAt} value={s.signupClosesAt} timezone={s.timezone} onChange={(v) => set('signupClosesAt', v)} error={fieldError('signupClosesAt')} />
-          </>
-        ) : null}
-        <TextField
-          label={t.form.cancelDeadline}
-          value={s.cancelDeadlineHours}
-          onChangeText={(v) => set('cancelDeadlineHours', v)}
-          keyboardType="number-pad"
-          error={fieldError('cancelDeadlineHours')}
-          optional={t.common.optional}
-        />
-        {mode === 'create' ? <SwitchRow label={t.form.hostIsPlaying} value={s.hostIsPlaying} onChange={(v) => set('hostIsPlaying', v)} /> : null}
-      </FormSection>
+        <FormSection title={t.form.sections.when}>
+          <DateTimeField label={t.form.startsAt} value={s.startsAt} timezone={s.timezone} onChange={(v) => set('startsAt', v)} error={fieldError('startsAt')} />
+          <DateTimeField label={t.form.endsAt} value={s.endsAt} timezone={s.timezone} onChange={(v) => set('endsAt', v)} error={fieldError('endsAt')} />
+          <TextField label={t.form.timezone} value={s.timezone} onChangeText={(v) => set('timezone', v)} autoCapitalize="none" error={fieldError('timezone')} />
+        </FormSection>
 
-      <FormSection title={t.form.sections.fee}>
-        <SegmentedControl
-          label={t.form.fee}
-          options={[
-            { value: 'settle_after', label: t.form.feeSettleAfter },
-            { value: 'fixed', label: t.form.feeFixed },
-          ]}
-          value={s.feeMode}
-          onChange={(v) => set('feeMode', v)}
-        />
-        <SegmentedControl label={t.form.currency} options={Currency.options.map((c) => ({ value: c, label: c }))} value={s.currency} onChange={(v) => set('currency', v)} />
-        {s.feeMode === 'fixed' ? (
-          <MoneyField label={t.form.fixedAmount} cents={s.fixedAmountCents} onChangeCents={(v) => set('fixedAmountCents', v)} currency={s.currency} error={fieldError('fee')} />
-        ) : (
-          <MoneyField label={t.form.estimate} cents={s.estimateCents} onChangeCents={(v) => set('estimateCents', v)} currency={s.currency} optional={t.common.optional} />
-        )}
-        {mode === 'create' ? <SwitchRow label={t.form.draft} value={s.draft} onChange={(v) => set('draft', v)} /> : null}
-      </FormSection>
+        <FormSection title={t.form.sections.capacityFee}>
+          <View style={styles.row2}>
+            <View style={styles.flex}>
+              <TextField label={t.form.capacity} value={s.capacity} onChangeText={(v) => set('capacity', v)} keyboardType="number-pad" error={fieldError('capacity')} />
+            </View>
+            <View style={styles.flex}>
+              <TextField label={t.form.courts} value={s.courts} onChangeText={(v) => set('courts', v)} keyboardType="number-pad" error={fieldError('courts')} optional={t.common.optional} />
+            </View>
+          </View>
+          <SegmentedControl
+            label={t.form.fee}
+            options={[
+              { value: 'settle_after', label: t.form.feeSettleAfter },
+              { value: 'fixed', label: t.form.feeFixed },
+            ]}
+            value={s.feeMode}
+            onChange={(v) => set('feeMode', v)}
+          />
+          <View style={styles.row2}>
+            <View style={styles.flex}>
+              {s.feeMode === 'fixed' ? (
+                <MoneyField label={t.form.fixedAmount} cents={s.fixedAmountCents} onChangeCents={(v) => set('fixedAmountCents', v)} currency={s.currency} error={fieldError('fee')} />
+              ) : (
+                <MoneyField label={t.form.estimate} cents={s.estimateCents} onChangeCents={(v) => set('estimateCents', v)} currency={s.currency} optional={t.common.optional} />
+              )}
+            </View>
+            <View style={styles.currency}>
+              <SegmentedControl label={t.form.currency} options={Currency.options.map((c) => ({ value: c, label: c }))} value={s.currency} onChange={(v) => set('currency', v)} />
+            </View>
+          </View>
+          {mode === 'create' ? <SwitchRow label={t.form.hostIsPlaying} value={s.hostIsPlaying} onChange={(v) => set('hostIsPlaying', v)} /> : null}
+        </FormSection>
 
-      <Button title={mode === 'create' ? t.form.create : t.form.saveChanges} onPress={submit} loading={busy} />
-    </>
+        <Disclosure title={t.form.sections.advanced} hint={t.form.advancedHint}>
+          <SwitchRow label={t.form.useWindow} value={s.useWindow} onChange={(v) => set('useWindow', v)} />
+          {s.useWindow ? (
+            <>
+              <DateTimeField label={t.form.signupOpensAt} value={s.signupOpensAt} timezone={s.timezone} onChange={(v) => set('signupOpensAt', v)} error={fieldError('signupOpensAt')} />
+              <DateTimeField label={t.form.signupClosesAt} value={s.signupClosesAt} timezone={s.timezone} onChange={(v) => set('signupClosesAt', v)} error={fieldError('signupClosesAt')} />
+            </>
+          ) : null}
+          <TextField
+            label={t.form.cancelDeadline}
+            value={s.cancelDeadlineHours}
+            onChangeText={(v) => set('cancelDeadlineHours', v)}
+            keyboardType="number-pad"
+            error={fieldError('cancelDeadlineHours')}
+            optional={t.common.optional}
+          />
+          <SegmentedControl label={t.level.eventLevel} options={levelOptions} value={s.level} onChange={(v) => set('level', v)} />
+          <TextField label={t.level.shuttleBrand} value={s.shuttleBrand} onChangeText={(v) => set('shuttleBrand', v)} placeholder="Yonex AS-50" maxLength={60} error={fieldError('shuttleBrand')} optional={t.common.optional} />
+          <SegmentedControl
+            label={t.form.visibility}
+            options={[
+              { value: 'link', label: t.form.visibilityLink },
+              { value: 'public', label: t.form.visibilityPublic },
+            ]}
+            value={s.visibility}
+            onChange={(v) => set('visibility', v)}
+          />
+          {mode === 'create' ? <SwitchRow label={t.form.draft} value={s.draft} onChange={(v) => set('draft', v)} /> : null}
+        </Disclosure>
+      </Screen>
+      <StickyActionBar>
+        <Button title={mode === 'create' ? t.form.create : t.form.saveChanges} onPress={() => void submit()} loading={busy} fullWidth />
+      </StickyActionBar>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  row2: { flexDirection: 'row', gap: Spacing.x3, alignItems: 'flex-start' },
+  flex: { flex: 1 },
+  currency: { width: 150 },
+});

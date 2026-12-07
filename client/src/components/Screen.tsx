@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useResponsive } from '@/hooks/use-responsive';
 import { useTheme } from '@/hooks/use-theme';
 
 interface ScreenProps {
@@ -13,30 +14,31 @@ interface ScreenProps {
   refreshing?: boolean;
   onRefresh?: () => void;
   style?: ViewStyle;
-  /** Extra bottom padding for floating buttons. */
+  /** Extra bottom padding, e.g. StickyBarHeight when a sticky action bar overlays the content. */
   bottomInset?: number;
 }
 
-/** Full-height background with a centred column (max 840 px on web) and safe-area bottom padding. */
+/** Screen background with a centred content column (max 640 px), gutters 16/24 and safe-area bottom padding. */
 export function Screen({ children, scroll = true, padded = true, refreshing, onRefresh, style, bottomInset = 0 }: ScreenProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const column = [styles.column, padded && styles.padded, { paddingBottom: insets.bottom + Spacing.lg + bottomInset }, style];
+  const { gutter } = useResponsive();
+  const paddingBottom = insets.bottom + Spacing.x6 + bottomInset;
 
   if (!scroll) {
     return (
-      <View style={[styles.root, { backgroundColor: theme.background }]}>
-        <View style={[styles.column, styles.fill, padded && styles.paddedH, style]}>{children}</View>
+      <View style={[styles.root, { backgroundColor: theme.bg }]}>
+        <View style={[styles.column, styles.fill, padded && { paddingHorizontal: gutter }, style]}>{children}</View>
       </View>
     );
   }
   return (
-    <KeyboardAvoidingView style={[styles.root, { backgroundColor: theme.background }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.root, { backgroundColor: theme.bg }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={theme.primary} /> : undefined}>
-        <View style={column}>{children}</View>
+        <View style={[styles.column, padded && { padding: gutter, gap: Spacing.x4 }, { paddingBottom }, style]}>{children}</View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -47,6 +49,4 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   scrollContent: { flexGrow: 1, alignItems: 'center' },
   column: { width: '100%', maxWidth: MaxContentWidth, alignSelf: 'center' },
-  padded: { padding: Spacing.md, gap: Spacing.md },
-  paddedH: { paddingHorizontal: Spacing.md },
 });

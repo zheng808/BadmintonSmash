@@ -186,7 +186,7 @@ export function VenuePicker({ value, onChange, error }: VenuePickerProps) {
       {hasSelection ? (
         <View style={[styles.selected, { borderColor: error ? theme.danger : theme.border, backgroundColor: theme.surfaceAlt }]}>
           <AppText variant="label">{t.form.venueSelected}</AppText>
-          <AppText variant="bodyBold">{value.name}</AppText>
+          <AppText variant="bodyStrong">{value.name}</AppText>
           {value.address ? <AppText variant="secondary">{value.address}</AppText> : null}
           <View style={styles.row}>
             <Button title={t.form.venueChange} variant="secondary" size="sm" onPress={clear} />
@@ -214,7 +214,7 @@ export function VenuePicker({ value, onChange, error }: VenuePickerProps) {
             <View style={[styles.list, { borderColor: theme.border, backgroundColor: theme.surface }]} accessibilityRole="list">
               {suggestions.map((s) => (
                 <Pressable key={s.placeId} accessibilityRole="button" onPress={() => void select(s)} style={({ pressed }) => [styles.item, { borderColor: theme.border }, pressed && { backgroundColor: theme.surfaceAlt }]}>
-                  <AppText variant="bodyBold">{s.main}</AppText>
+                  <AppText variant="bodyStrong">{s.main}</AppText>
                   {s.secondary ? <AppText variant="small">{s.secondary}</AppText> : null}
                 </Pressable>
               ))}

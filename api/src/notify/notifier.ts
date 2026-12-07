@@ -27,6 +27,9 @@ async function processRecord(deps: Deps, sender: EmailSender, record: SQSRecord)
   for (const userId of msg.userIds) {
     const recipient = profiles.get(userId);
     if (!recipient) continue;
+    // Guests (ACC-12) have no email until they attach one; they see the same information in the app.
+    const to = recipient.email;
+    if (!to) continue;
     if (!essential && recipient.notificationPrefs.emailNonEssential === false) continue;
     const key = notifKey(`${msg.dedupeKey}:${userId}`);
     const nowSec = Math.floor(deps.now().getTime() / 1000);
@@ -49,7 +52,7 @@ async function processRecord(deps: Deps, sender: EmailSender, record: SQSRecord)
       appWebUrl: deps.config.appWebUrl,
     });
     try {
-      await sender.send({ to: recipient.email, ...email });
+      await sender.send({ to, ...email });
       deps.logger.info('email sent', { type: msg.type, eventId: event.eventId, userId });
     } catch (err) {
       await deps.store.delete(key).catch(() => undefined); // allow the retry to resend

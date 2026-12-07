@@ -2,6 +2,10 @@
 
 For review. Cognito is the only identity provider the app and the API trust; Google is federated through it, and email one-time code is Cognito-native. Companion to [02-system-design.md](02-system-design.md) section 9.
 
+## 0. Who needs to sign in: nobody
+
+The nickname is the identity. A visitor browses, joins and creates sessions without ever seeing a sign-in page; the first action that needs a user shows a nickname prompt and creates a guest account (a real Cognito user with a device-held secret). Email one-time code and Google exist only to **attach** an account to that guest (recovery on another phone, email notifications) or to sign back in; they are reached from "已有账号？登录" links and Profile, never by redirect.
+
 ## 1. Who trusts whom
 
 ```mermaid
@@ -98,6 +102,37 @@ sequenceDiagram
 
 Prerequisites in the pool: ESSENTIALS feature plan, `EMAIL_OTP` allowed as a first factor, app client with `ALLOW_USER_AUTH`. Codes are sent through SES when `cognitoSesEmail=true`; while the SES account is in the sandbox only verified addresses receive them.
 
+## 3b. Guest: nickname only (ACC-12)
+
+The default path for someone who opens a share link in WeChat. No email, no code: the person types a nickname and is on the roster.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Visitor
+  participant A as App
+  participant API as Lambda http
+  participant P as Cognito user pool
+  U->>A: open /e/<id>, type nickname, tap 报名
+  A->>API: POST /v1/public/guest { displayName }
+  API->>P: AdminCreateUser(username = guest-<uuid>@guest.badmintonsmash.invalid, MessageAction SUPPRESS)
+  API->>P: AdminSetUserPassword(random 32 chars, Permanent)
+  API->>API: profile row { userId = sub, displayName, no email }
+  API-->>A: { userId, username, password }
+  A->>P: signIn(username, password) (USER_SRP_AUTH)
+  P-->>A: tokens
+  A->>A: keep { username, password } in SecureStore / localStorage
+  A->>API: POST /v1/events/<id>/signups
+```
+
+Why a placeholder email: the pool signs in by email (`UsernameAttributes = email`, immutable after creation), so every user needs an email-shaped username. The `.invalid` domain is reserved and undeliverable; `CognitoDirectory` treats such addresses as "no email", so the API never shows or mails them.
+
+**Session recovery.** When tokens are gone (refresh token expired after 30 days, storage cleared), `SessionProvider.refresh` signs the guest back in with the stored secret. Losing the device without an attached email loses the account; the host can remove or re-add the person, so a game is never blocked.
+
+**Attaching an email (upgrade).** From Profile the guest enters an email; the app calls Amplify `updateUserAttribute({ email })`, Cognito emails a code, `confirmUserAttribute` verifies it, then the app calls `POST /v1/me/sync-email` so the profile carries the address and the stored sign-in name becomes that email. From then on the one-time-code flow in section 3 works on any device, and notifications are sent. `AliasExistsException` means another account already owns that email; the person should sign in with it instead (one person, two accounts, see section 5).
+
+**Abuse limits.** `POST /v1/public/guest` has its own API Gateway route throttle (2 rps, burst 10) and the Lambda caps new guests at 20 per source IP per hour (`RATE#guest#<ip>` items with TTL). Hosts can remove anyone.
+
 ## 4. Tokens and the API
 
 | Token | Lifetime | Used for |
@@ -116,7 +151,7 @@ flowchart LR
   perm -->|yes| work[domain logic]
 ```
 
-Routes without a token: `GET /v1/health` and `GET /v1/public/*` (redacted event views). Authenticated routes are registered with explicit methods, never `ANY`, so the browser's OPTIONS preflight is answered by the gateway's CORS handler instead of the authorizer.
+Routes without a token: `GET /v1/health`, `GET /v1/public/*` (redacted event views) and `POST /v1/public/guest` (guest sign-up). Authenticated routes are registered with explicit methods, never `ANY`, so the browser's OPTIONS preflight is answered by the gateway's CORS handler instead of the authorizer.
 
 Local development bypass: with `DEV_AUTH=1` on the API and `EXPO_PUBLIC_DEV_AUTH=1` or `VITE_DEV_AUTH=1` on a client, the header `x-dev-user: <id>` stands in for a token and unknown ids get a synthetic `<id>@dev.local` profile. The flag is never set in AWS.
 

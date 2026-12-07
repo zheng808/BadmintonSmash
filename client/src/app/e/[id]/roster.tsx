@@ -1,25 +1,31 @@
-import { formatCents, formatDateTime, formatEventRange, sortRoster, type PaymentStatus, type Signup } from '@badmintonsmash/shared';
+import { formatCents, formatDateTime, formatEventRange, sortRoster, spotsLeft, type PaymentStatus, type Signup } from '@badmintonsmash/shared';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Switch, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { useAddSignup, useEvent, useHostUpdateSignup, useRemoveSignup } from '@/api/hooks';
 import { AppText } from '@/components/AppText';
+import { Avatar } from '@/components/Avatar';
+import { BottomSheet, SheetOption } from '@/components/BottomSheet';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
-import { Chip } from '@/components/Chip';
 import { useDialog } from '@/components/Dialog';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
-import { LoadingView } from '@/components/LoadingView';
+import { LevelChip } from '@/components/LevelChip';
+import { ListRow } from '@/components/ListRow';
+import { PaymentOptions } from '@/components/PaymentOptions';
+import { Pill } from '@/components/Pill';
 import { Screen } from '@/components/Screen';
+import { SectionHeader } from '@/components/SectionHeader';
+import { ListSkeleton } from '@/components/Skeleton';
 import { TextField } from '@/components/TextField';
-import { Radius, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { Spacing } from '@/constants/theme';
 import { dateLocale, useLocale, useT } from '@/i18n';
 import { eventShareUrl } from '@/lib/env';
 import { errorMessage } from '@/lib/errors';
-import { buildRosterText } from '@/lib/rosterText';
+import { buildRosterText, rosterName } from '@/lib/rosterText';
+import { shareText } from '@/lib/share';
 
 function isHostView(s: Signup | { userId: string }): s is Signup {
   return 'partySize' in s;
@@ -28,7 +34,6 @@ function isHostView(s: Signup | { userId: string }): s is Signup {
 export default function RosterScreen() {
   const t = useT();
   const locale = useLocale();
-  const theme = useTheme();
   const dialog = useDialog();
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useEvent(id);
@@ -36,11 +41,12 @@ export default function RosterScreen() {
   const remove = useRemoveSignup(id);
   const add = useAddSignup(id);
   const [email, setEmail] = useState('');
+  const [selected, setSelected] = useState<Signup | undefined>();
 
   if (q.isLoading) {
     return (
       <Screen>
-        <LoadingView />
+        <ListSkeleton />
       </Screen>
     );
   }
@@ -55,7 +61,7 @@ export default function RosterScreen() {
   if (!me.isHost) {
     return (
       <Screen>
-        <EmptyState title={t.event.notFound} />
+        <EmptyState title={t.event.notFound} icon="lock-closed-outline" />
       </Screen>
     );
   }
@@ -66,140 +72,128 @@ export default function RosterScreen() {
   const gone = signups.filter((s) => s.status === 'cancelled' || s.status === 'removed').sort((a, b) => b.seq - a.seq);
   const currency = event.fee.currency;
   const mutationError = hostUpdate.error ?? remove.error ?? add.error;
+  // Keep the sheet's subject fresh after a mutation.
+  const current = selected ? signups.find((s) => s.userId === selected.userId) ?? selected : undefined;
 
-  const setPayment = async (s: Signup) => {
-    const choice = await dialog.choose<PaymentStatus>({
-      title: t.roster.setPayment,
-      message: `${s.displayName}${s.amountOwedCents !== undefined ? ` · ${formatCents(s.amountOwedCents, currency)}` : ''}`,
-      options: [
-        { value: 'paid', label: t.event.paid },
-        { value: 'unpaid', label: t.event.unpaid },
-        { value: 'waived', label: t.event.waived },
-      ],
-    });
-    if (choice) hostUpdate.mutate({ userId: s.userId, input: { paymentStatus: choice } });
+  const setPayment = (s: Signup, status: PaymentStatus) => {
+    hostUpdate.mutate({ userId: s.userId, input: { paymentStatus: status } });
+    setSelected(undefined);
   };
-
+  const setAttendance = (s: Signup, attended: boolean) => {
+    hostUpdate.mutate({ userId: s.userId, input: { attended } });
+    setSelected(undefined);
+  };
   const onRemove = async (s: Signup) => {
+    setSelected(undefined);
     const reason = await dialog.prompt({ title: `${t.roster.remove}: ${s.displayName}`, label: t.roster.removeReason, confirmLabel: t.roster.remove, destructive: true });
     if (reason === undefined) return;
     remove.mutate({ userId: s.userId, input: { reason: reason.trim() || undefined } });
   };
 
   const onShareRoster = async () => {
+    const left = spotsLeft(event);
     const text = buildRosterText({
       title: event.title,
       dateLine: formatEventRange(event.startsAt, event.endsAt, event.timezone, dateLocale(locale)),
       venueLine: event.venue.name,
-      confirmed: confirmed.map((s) => s.displayName),
+      confirmed: confirmed.map(rosterName),
       waitlist: waitlist.map((s) => s.displayName),
-      footer: eventShareUrl(event.eventId),
+      summaryLine: left > 0 ? t.share.spotsLeft(left) : t.share.full(event.waitlistCount),
+      footer: t.share.cta(eventShareUrl(event.eventId)),
     });
-    const nav = (globalThis as { navigator?: Navigator }).navigator;
-    if (nav?.clipboard && typeof document !== 'undefined') {
-      await nav.clipboard.writeText(text);
-      dialog.toast(t.common.copied);
-      return;
-    }
-    const { Share } = await import('react-native');
-    await Share.share({ message: text });
+    const outcome = await shareText(text);
+    if (outcome === 'copied') dialog.toast(t.common.copied);
   };
 
-  const paymentChip = (s: Signup) => {
+  const paymentPill = (s: Signup) => {
     if (s.amountOwedCents === undefined) return null;
-    const label = s.paymentStatus === 'paid' ? t.event.paid : s.paymentStatus === 'waived' ? t.event.waived : s.claimedPaidAt ? t.event.claimedPaid : t.event.unpaid;
-    const tone = s.paymentStatus === 'paid' ? 'success' : s.paymentStatus === 'waived' ? 'neutral' : s.claimedPaidAt ? 'info' : 'warning';
-    return <Chip label={`${formatCents(s.amountOwedCents, currency)} · ${label}`} tone={tone} />;
+    const amount = formatCents(s.amountOwedCents, currency);
+    if (s.paymentStatus === 'paid') return <Pill label={`${t.event.paid} ${amount}`} variant="paid" small />;
+    if (s.paymentStatus === 'waived') return <Pill label={t.event.waived} variant="waived" small />;
+    if (s.claimedPaidAt) return <Pill label={`${t.event.claimedPaid}`} variant="info" small />;
+    return <Pill label={`${t.event.unpaid} ${amount}`} variant="unpaid" small />;
   };
 
-  const Row = ({ s, index, showAttendance }: { s: Signup; index?: number; showAttendance: boolean }) => (
-    <View style={[styles.row, { borderColor: theme.border }]}>
-      <View style={styles.rowMain}>
-        <AppText variant="bodyBold">
-          {index !== undefined ? `${index}. ` : ''}
-          {s.displayName}
-        </AppText>
-        <AppText variant="small">
-          {t.roster.joined} {formatDateTime(s.joinedAt, event.timezone, dateLocale(locale))}
-          {s.email ? ` · ${s.email}` : ''}
-          {s.phone ? ` · ${s.phone}` : ''}
-        </AppText>
-        {s.note ? <AppText variant="small">“{s.note}”</AppText> : null}
-        <View style={styles.chips}>
-          {s.status === 'cancelled' ? <Chip label={t.roster.cancelled} /> : null}
-          {s.status === 'removed' ? <Chip label={t.roster.removed} /> : null}
-          {s.lateCancel ? <Chip label={t.roster.lateCancel} tone="warning" /> : null}
-          {paymentChip(s)}
+  const row = (s: Signup, trailing: string, tappable: boolean) => (
+    <ListRow
+      key={s.userId}
+      divider
+      leading={<Avatar userId={s.userId} name={s.displayName} size={40} />}
+      title={rosterName(s)}
+      subtitle={`${t.roster.joined} ${formatDateTime(s.joinedAt, event.timezone, dateLocale(locale))}${s.email ? ` · ${s.email}` : ''}${s.phone ? ` · ${s.phone}` : ''}${s.note ? ` · “${s.note}”` : ''}`}
+      below={
+        <View style={styles.pills}>
+          <LevelChip level={s.skillLevel} small />
+          {s.status === 'cancelled' ? <Pill label={t.roster.cancelled} small /> : null}
+          {s.status === 'removed' ? <Pill label={t.roster.removed} small /> : null}
+          {s.lateCancel ? <Pill label={t.roster.lateCancel} variant="warning" small /> : null}
+          {paymentPill(s)}
         </View>
-      </View>
-      <View style={styles.rowActions}>
-        {showAttendance ? (
-          <View style={styles.attendance}>
-            <AppText variant="small">{s.attended === false ? t.roster.noShow : t.roster.attended}</AppText>
-            <Switch value={s.attended !== false} onValueChange={(v) => hostUpdate.mutate({ userId: s.userId, input: { attended: v } })} trackColor={{ true: theme.primary }} accessibilityLabel={t.roster.attended} />
-          </View>
-        ) : null}
-        {s.amountOwedCents !== undefined ? <Button title={t.roster.paymentStatus} size="sm" variant="secondary" onPress={() => void setPayment(s)} /> : null}
-        {s.status === 'confirmed' || s.status === 'waitlisted' ? <Button title={t.roster.remove} size="sm" variant="destructive" onPress={() => void onRemove(s)} /> : null}
-      </View>
-    </View>
+      }
+      trailing={
+        <>
+          {s.status === 'confirmed' ? <Pill label={s.attended === false ? t.roster.noShow : t.roster.attended} variant={s.attended === false ? 'warning' : 'confirmed'} small /> : null}
+          <AppText variant="caption" tabular>
+            {trailing}
+          </AppText>
+        </>
+      }
+      chevron={tappable}
+      onPress={tappable ? () => setSelected(s) : undefined}
+      accessibilityLabel={`${s.displayName}, ${t.roster.rowActions}`}
+    />
   );
 
   return (
     <Screen refreshing={q.isRefetching} onRefresh={() => void q.refetch()}>
       {mutationError ? <ErrorBanner message={errorMessage(mutationError)} /> : null}
-      <View style={styles.toolbar}>
-        <Button title={t.event.shareRoster} size="sm" variant="secondary" onPress={() => void onShareRoster()} />
-      </View>
-      <Card>
-        <AppText variant="subheading">{t.roster.addByEmail}</AppText>
-        <View style={styles.addRow}>
-          <View style={styles.flex}>
-            <TextField value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="player@example.com" />
-          </View>
-          <Button title={t.roster.add} size="sm" loading={add.isPending} disabled={!email.includes('@')} onPress={() => add.mutate({ email: email.trim() }, { onSuccess: () => setEmail('') })} />
-        </View>
-      </Card>
+      <Button title={t.event.shareRosterShort} variant="tonal" icon={Platform.OS === 'web' ? 'copy-outline' : 'share-outline'} onPress={() => void onShareRoster()} fullWidth />
 
-      <Card>
-        <AppText variant="subheading">
-          {t.event.roster} · {event.confirmedCount}/{event.capacity}
-        </AppText>
-        {confirmed.length === 0 ? <AppText variant="secondary">{t.roster.noPlayers}</AppText> : confirmed.map((s, i) => <Row key={s.userId} s={s} index={i + 1} showAttendance />)}
+      <SectionHeader title={`${t.event.rosterTitle} · ${event.confirmedCount}/${event.capacity}`} caption={event.waitlistCount ? t.event.waitlisted(event.waitlistCount) : undefined} />
+      <Card style={styles.group}>
+        {confirmed.length === 0 ? <AppText variant="secondary" style={styles.empty}>{t.roster.noPlayers}</AppText> : confirmed.map((s, i) => row(s, `#${i + 1}`, true))}
       </Card>
 
       {waitlist.length > 0 ? (
-        <Card>
-          <AppText variant="subheading">
-            {t.event.waitlist} · {waitlist.length}
-          </AppText>
-          {waitlist.map((s, i) => (
-            <Row key={s.userId} s={s} index={i + 1} showAttendance={false} />
-          ))}
-        </Card>
+        <>
+          <SectionHeader title={`${t.event.waitlist} · ${waitlist.length}`} />
+          <Card style={styles.group}>{waitlist.map((s, i) => row(s, t.roster.waitlistPos(i + 1), true))}</Card>
+        </>
       ) : null}
 
+      <SectionHeader title={t.roster.addByEmail} />
+      <View style={styles.addRow}>
+        <View style={styles.flex}>
+          <TextField value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="player@example.com" accessibilityLabel={t.roster.addByEmail} />
+        </View>
+        <Button title={t.roster.add} size="md" loading={add.isPending} disabled={!email.includes('@')} onPress={() => add.mutate({ email: email.trim() }, { onSuccess: () => setEmail('') })} />
+      </View>
+
       {gone.length > 0 ? (
-        <Card>
-          <AppText variant="subheading">
-            {t.roster.cancelled} / {t.roster.removed}
-          </AppText>
-          {gone.map((s) => (
-            <Row key={s.userId} s={s} showAttendance={false} />
-          ))}
-        </Card>
+        <>
+          <SectionHeader title={`${t.roster.cancelled} / ${t.roster.removed}`} />
+          <Card style={styles.group}>{gone.map((s) => row(s, '', s.amountOwedCents !== undefined))}</Card>
+        </>
       ) : null}
+
+      <BottomSheet visible={!!current} onClose={() => setSelected(undefined)} title={current?.displayName}>
+        {current?.status === 'confirmed' ? (
+          <>
+            <SheetOption icon="checkmark-circle-outline" label={t.roster.attended} selected={current.attended !== false} onPress={() => setAttendance(current, true)} />
+            <SheetOption icon="close-circle-outline" label={t.roster.noShow} selected={current.attended === false} onPress={() => setAttendance(current, false)} />
+          </>
+        ) : null}
+        {current && (current.status === 'confirmed' || current.amountOwedCents !== undefined) ? <PaymentOptions signup={current} currency={currency} onSet={(status) => setPayment(current, status)} /> : null}
+        {current && (current.status === 'confirmed' || current.status === 'waitlisted') ? <SheetOption icon="person-remove-outline" label={t.roster.remove} destructive onPress={() => void onRemove(current)} /> : null}
+      </BottomSheet>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
-  addRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'flex-start' },
+  group: { paddingVertical: Spacing.x1, gap: 0 },
+  empty: { paddingVertical: Spacing.x3 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.x1, paddingTop: 2 },
+  addRow: { flexDirection: 'row', gap: Spacing.x2, alignItems: 'flex-start' },
   flex: { flex: 1 },
-  row: { borderTopWidth: 1, paddingVertical: Spacing.sm + 2, gap: Spacing.sm },
-  rowMain: { gap: 2 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, marginTop: 2 },
-  rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, alignItems: 'center' },
-  attendance: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, paddingHorizontal: Spacing.sm, borderRadius: Radius.md },
 });

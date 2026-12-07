@@ -74,8 +74,9 @@ export function useEvents(scope: EventScope) {
   });
 }
 
-export function usePublicEvents(q: string) {
+export function usePublicEvents(q: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: keys.publicEvents(q),
     queryFn: () => api.get<Paginated<EventSummary>>(`/public/events${queryString({ q: q || undefined, limit: 50 })}`),
   });
@@ -150,36 +151,122 @@ export function useEventAction(eventId: string) {
 
 // ---------- signups ----------
 
+type Snapshot = Array<[readonly unknown[], EventView | undefined]>;
+
+/** Optimistic edits to every cached variant of an event detail (auth/public keys); returns a rollback snapshot. */
+function useOptimisticEvent(eventId: string) {
+  const qc = useQueryClient();
+  return {
+    async apply(mutate: (view: EventView) => EventView): Promise<Snapshot> {
+      await qc.cancelQueries({ queryKey: keys.event(eventId) });
+      const snapshot = qc.getQueriesData<EventView>({ queryKey: keys.event(eventId) }) as Snapshot;
+      for (const [key, data] of snapshot) if (data) qc.setQueryData(key, mutate(data));
+      return snapshot;
+    },
+    rollback(snapshot: Snapshot | undefined) {
+      for (const [key, data] of snapshot ?? []) qc.setQueryData(key, data);
+    },
+  };
+}
+
 export function useJoin(eventId: string) {
   const invalidate = useInvalidateEvent();
+  const optimistic = useOptimisticEvent(eventId);
+  const qc = useQueryClient();
+  const { session } = useSession();
   return useMutation({
     mutationFn: (input: JoinInput = {}) => api.post<JoinResult>(`/events/${eventId}/signups`, input),
-    onSuccess: () => invalidate(eventId),
+    onMutate: async (input) => {
+      const userId = session.status === 'signedIn' ? session.userId : undefined;
+      if (!userId) return { snapshot: undefined };
+      const displayName = qc.getQueryData<Profile>(keys.me)?.displayName ?? '…';
+      const now = new Date().toISOString();
+      const snapshot = await optimistic.apply((view) => {
+        const active = view.me.signup && (view.me.signup.status === 'confirmed' || view.me.signup.status === 'waitlisted');
+        if (active) return view;
+        const waitlisted = view.event.confirmedCount >= view.event.capacity;
+        const seq = view.roster.reduce((m, s) => Math.max(m, s.seq), view.event.confirmedCount + view.event.waitlistCount) + 1;
+        const signup: Signup = { eventId, userId, displayName, status: waitlisted ? 'waitlisted' : 'confirmed', seq, partySize: 1, note: input?.note, joinedAt: now, updatedAt: now };
+        const event = { ...view.event, confirmedCount: view.event.confirmedCount + (waitlisted ? 0 : 1), waitlistCount: view.event.waitlistCount + (waitlisted ? 1 : 0) };
+        const roster = [...view.roster.filter((s) => s.userId !== userId), signup];
+        const position = waitlisted ? event.waitlistCount : undefined;
+        return { ...view, event, roster, me: { ...view.me, signup, position, canJoin: false } };
+      });
+      return { snapshot };
+    },
+    onError: (_e, _v, ctx) => optimistic.rollback(ctx?.snapshot),
+    onSettled: () => invalidate(eventId),
   });
 }
 
 export function useLeave(eventId: string) {
   const invalidate = useInvalidateEvent();
+  const optimistic = useOptimisticEvent(eventId);
+  const { session } = useSession();
   return useMutation({
     mutationFn: () => api.delete<{ signup: Signup }>(`/events/${eventId}/signups/me`),
-    onSuccess: () => invalidate(eventId),
+    onMutate: async () => {
+      const userId = session.status === 'signedIn' ? session.userId : undefined;
+      if (!userId) return { snapshot: undefined };
+      const snapshot = await optimistic.apply((view) => {
+        const mine = view.me.signup;
+        if (!mine || (mine.status !== 'confirmed' && mine.status !== 'waitlisted')) return view;
+        const event = {
+          ...view.event,
+          confirmedCount: Math.max(0, view.event.confirmedCount - (mine.status === 'confirmed' ? 1 : 0)),
+          waitlistCount: Math.max(0, view.event.waitlistCount - (mine.status === 'waitlisted' ? 1 : 0)),
+        };
+        const signup: Signup = { ...mine, status: 'cancelled', updatedAt: new Date().toISOString() };
+        return { ...view, event, roster: view.roster.filter((s) => s.userId !== userId), me: { ...view.me, signup, position: undefined, canJoin: true } };
+      });
+      return { snapshot };
+    },
+    onError: (_e, _v, ctx) => optimistic.rollback(ctx?.snapshot),
+    onSettled: () => invalidate(eventId),
   });
 }
 
 export function useUpdateMySignup(eventId: string) {
   const invalidate = useInvalidateEvent();
+  const optimistic = useOptimisticEvent(eventId);
   return useMutation({
     mutationFn: (input: UpdateMySignupInput) => api.patch<{ signup: Signup }>(`/events/${eventId}/signups/me`, input),
-    onSuccess: () => invalidate(eventId),
+    onMutate: async (input) => {
+      if (!input.claimedPaid) return { snapshot: undefined };
+      const now = new Date().toISOString();
+      const snapshot = await optimistic.apply((view) => (view.me.signup ? { ...view, me: { ...view.me, signup: { ...view.me.signup, claimedPaidAt: now } } } : view));
+      return { snapshot };
+    },
+    onError: (_e, _v, ctx) => optimistic.rollback(ctx?.snapshot),
+    onSettled: () => invalidate(eventId),
   });
 }
 
 export function useHostUpdateSignup(eventId: string) {
   const invalidate = useInvalidateEvent();
+  const optimistic = useOptimisticEvent(eventId);
   return useMutation({
     mutationFn: (vars: { userId: string; input: HostUpdateSignupInput }) =>
       api.patch<{ signup: Signup }>(`/events/${eventId}/signups/${vars.userId}`, vars.input),
-    onSuccess: () => invalidate(eventId),
+    onMutate: async (vars) => {
+      const now = new Date().toISOString();
+      const snapshot = await optimistic.apply((view) => ({
+        ...view,
+        roster: view.roster.map((s) =>
+          s.userId !== vars.userId
+            ? s
+            : {
+                ...s,
+                ...(vars.input.paymentStatus !== undefined ? { paymentStatus: vars.input.paymentStatus, paidAt: vars.input.paymentStatus === 'paid' ? now : undefined } : {}),
+                ...(vars.input.attended !== undefined ? { attended: vars.input.attended } : {}),
+                updatedAt: now,
+              },
+        ),
+      }));
+      return { snapshot };
+    },
+    onError: (_e, _v, ctx) => optimistic.rollback(ctx?.snapshot),
+    onSettled: () => invalidate(eventId),
   });
 }
 

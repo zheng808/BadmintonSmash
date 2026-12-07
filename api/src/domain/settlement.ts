@@ -46,8 +46,12 @@ export async function finalizeSettlement(deps: Deps, eventId: string, userId: st
     const amount = result.amounts[s.userId];
     if (amount !== undefined) {
       if (s.paymentStatus === 'paid') {
-        if (s.amountOwedCents !== amount) {
-          warnings.push(`${s.displayName} already paid ${formatCents(s.amountOwedCents ?? 0, currency)}; the new share is ${formatCents(amount, currency)}.`);
+        if (s.amountOwedCents === undefined) {
+          // Paid before the share was known (cash on the day): record the share, keep it paid.
+          warnings.push(`${s.displayName} already marked paid; share is ${formatCents(amount, currency)}.`);
+          signupOps.push({ op: 'update', key: signupKey(eventId, s.userId), update: { set: { amountOwedCents: amount, updatedAt: nowIso } } });
+        } else if (s.amountOwedCents !== amount) {
+          warnings.push(`${s.displayName} already paid ${formatCents(s.amountOwedCents, currency)}; the new share is ${formatCents(amount, currency)}.`);
         }
         continue;
       }

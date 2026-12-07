@@ -3,7 +3,10 @@ import type { LambdaContext } from 'hono/aws-lambda';
 
 /** The parts of the API Gateway HTTP API (v2) event we read. */
 export interface GatewayEvent {
-  requestContext?: { authorizer?: { jwt?: { claims: Record<string, unknown> } } };
+  requestContext?: {
+    authorizer?: { jwt?: { claims: Record<string, unknown> } };
+    http?: { sourceIp?: string };
+  };
 }
 import type { Deps } from './deps';
 import { AppError } from './errors';
@@ -14,6 +17,11 @@ export type AppEnv = {
 };
 
 const PUBLIC_PREFIXES = ['/v1/health', '/v1/public'];
+
+/** Caller IP as seen by API Gateway; `unknown` outside AWS (tests, local server). */
+export function sourceIp(c: { env?: AppEnv['Bindings'] }): string {
+  return c.env?.event?.requestContext?.http?.sourceIp ?? 'unknown';
+}
 
 /**
  * Identity comes from the API Gateway JWT authorizer (claims.sub). With DEV_AUTH=1 the

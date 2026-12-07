@@ -13,17 +13,23 @@ export function splitRoster<T extends RosterEntry>(roster: T[]): { confirmed: T[
   };
 }
 
-/** 接龙-style text for pasting into a WeChat group. */
+/**
+ * 接龙-style text for pasting into a WeChat group. The empty numbered slots invite people to add
+ * themselves; the tail says how many spots are open and where to sign up, so every roster the host
+ * pastes doubles as the recruiting post.
+ */
 export function rosterText(event: Pick<Event, 'title' | 'startsAt' | 'endsAt' | 'timezone' | 'venue' | 'capacity'>, roster: RosterEntry[], shareUrl: string): string {
   const { confirmed, waitlisted } = splitRoster(roster);
   const lines: string[] = [event.title, `${formatRange(event.startsAt, event.endsAt, event.timezone)} @ ${event.venue.name}`, ''];
-  confirmed.forEach((s, i) => lines.push(`${i + 1}. ${s.displayName}`));
+  // A ✅ after a name means the host has recorded their payment, so the pasted 接龙 shows who has paid.
+  confirmed.forEach((s, i) => lines.push(`${i + 1}. ${s.displayName}${(s as { paymentStatus?: string }).paymentStatus === 'paid' ? ' ✅' : ''}`));
   for (let i = confirmed.length; i < event.capacity; i += 1) lines.push(`${i + 1}. `);
   if (waitlisted.length > 0) {
     lines.push('', `— ${t().share.rosterWaitlist} —`);
     waitlisted.forEach((s, i) => lines.push(`${i + 1}. ${s.displayName}`));
   }
-  lines.push('', t().share.rosterFooter(shareUrl));
+  const left = Math.max(0, event.capacity - confirmed.length);
+  lines.push('', left > 0 ? t().share.spotsLeft(left) : t().share.full(waitlisted.length), t().share.cta(shareUrl));
   return lines.join('\n');
 }
 

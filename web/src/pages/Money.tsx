@@ -1,8 +1,10 @@
 import { Link } from 'react-router-dom';
 
 import { useMoney, useUpdateMySignup } from '@/api/hooks';
+import { useSession } from '@/auth/session';
+import { IconWallet } from '@/components/Icons';
 import { PaymentHandles } from '@/components/PaymentHandles';
-import { Banner, Button, Card, Chip, Empty, Spinner } from '@/components/ui';
+import { Banner, Button, Card, Chip, Empty, SkeletonCard } from '@/components/ui';
 import { useLocale, useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
 import { formatCents, formatDate } from '@/lib/format';
@@ -21,14 +23,38 @@ export function MoneyPage() {
   const t = useT();
   const locale = useLocale();
   const q = useMoney();
-  if (q.isPending) return <Spinner />;
+  const { session } = useSession();
+  if (session.status === 'signedOut')
+    return (
+      <>
+        <h1>{t.money.title}</h1>
+        <Empty icon={<IconWallet />}>{t.money.signedOut}</Empty>
+        <Link to="/sign-in?redirect=%2Fmoney" className="btn ghost sm" style={{ alignSelf: 'center' }}>
+          {t.guest.haveAccount}
+        </Link>
+      </>
+    );
+  if (q.isPending)
+    return (
+      <>
+        <h1>{t.money.title}</h1>
+        <SkeletonCard />
+      </>
+    );
   if (q.error) return <Banner tone="error">{errorMessage(q.error)}</Banner>;
   const { owed, owedToMe } = q.data;
+  if (owed.length === 0 && owedToMe.length === 0) {
+    return (
+      <>
+        <h1>{t.money.title}</h1>
+        <Empty icon={<IconWallet />}>{t.money.empty}</Empty>
+      </>
+    );
+  }
   return (
     <>
       <h1>{t.money.title}</h1>
-      <h2>{t.money.owe}</h2>
-      {owed.length === 0 ? <Empty>{t.money.empty}</Empty> : null}
+      {owed.length > 0 ? <h2>{t.money.owe}</h2> : null}
       {owed.map((o) => (
         <Card key={o.eventId}>
           <div className="row between">
@@ -39,15 +65,14 @@ export function MoneyPage() {
           </div>
           <div className="muted small">{formatDate(o.startsAt, o.timezone, locale)}</div>
           <div className="row between">
-            <span className="title">{formatCents(o.amountOwedCents, o.currency, locale)}</span>
+            <span className="title num">{formatCents(o.amountOwedCents, o.currency, locale)}</span>
             <span className="muted small">{t.money.payTo(o.hostDisplayName)}</span>
           </div>
           <PaymentHandles handles={o.paymentHandles} />
           {o.paymentStatus === 'unpaid' ? (o.claimedPaidAt ? <span className="muted small">{t.event.claimedPaid}</span> : <ClaimPaid eventId={o.eventId} />) : null}
         </Card>
       ))}
-      <h2>{t.money.owedToMe}</h2>
-      {owedToMe.length === 0 ? <Empty>{t.money.empty}</Empty> : null}
+      {owedToMe.length > 0 ? <h2>{t.money.owedToMe}</h2> : null}
       {owedToMe.map((o) => (
         <Card key={o.eventId}>
           <div className="row between">
@@ -56,7 +81,7 @@ export function MoneyPage() {
             </Link>
             <span className="muted small">{formatDate(o.startsAt, o.timezone, locale)}</span>
           </div>
-          <div className="row small">
+          <div className="row small num">
             <span>
               {t.money.collected} {formatCents(o.collectedCents, o.currency, locale)}
             </span>
@@ -69,7 +94,9 @@ export function MoneyPage() {
               </span>
             ) : null}
           </div>
-          <div className="muted small">{t.money.paidCount(o.paidCount, o.unpaidCount)}</div>
+          <Link to={`/e/${o.eventId}#payments`} className="small">
+            {t.pay.summary(o.paidCount, (o as { claimedCount?: number }).claimedCount ?? 0, o.unpaidCount)}
+          </Link>
         </Card>
       ))}
     </>

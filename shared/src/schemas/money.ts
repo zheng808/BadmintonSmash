@@ -28,6 +28,8 @@ export const OwedToMeItem = z.object({
   waivedCents: Cents,
   paidCount: z.number().int().min(0),
   unpaidCount: z.number().int().min(0),
+  /** Unpaid signups whose player tapped "I've paid" and await the host's confirmation. */
+  claimedCount: z.number().int().min(0).default(0),
 });
 export type OwedToMeItem = z.infer<typeof OwedToMeItem>;
 

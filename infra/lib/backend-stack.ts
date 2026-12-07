@@ -119,7 +119,15 @@ export class BackendStack extends Stack {
     // Least-privilege grants per function.
     table.grantReadWriteData(this.apiFunction);
     this.queue.grantSendMessages(this.apiFunction);
-    userPool.grant(this.apiFunction, 'cognito-idp:AdminGetUser', 'cognito-idp:AdminDeleteUser', 'cognito-idp:ListUsers');
+    userPool.grant(
+      this.apiFunction,
+      'cognito-idp:AdminGetUser',
+      'cognito-idp:AdminDeleteUser',
+      'cognito-idp:ListUsers',
+      // Guest accounts (ACC-12): create a confirmed user with a random permanent password.
+      'cognito-idp:AdminCreateUser',
+      'cognito-idp:AdminSetUserPassword',
+    );
 
     table.grantReadWriteData(this.notifierFunction);
     sender.grantSendEmail(this.notifierFunction);
@@ -177,6 +185,8 @@ export class BackendStack extends Stack {
     this.httpApi.addRoutes({ path: '/v1/{proxy+}', methods: authedMethods, integration });
     this.httpApi.addRoutes({ path: '/v1/health', methods: [apigwv2.HttpMethod.GET], integration, authorizer: noAuth });
     this.httpApi.addRoutes({ path: '/v1/public/{proxy+}', methods: [apigwv2.HttpMethod.GET], integration, authorizer: noAuth });
+    // Nickname-only sign-up; no credentials exist yet, so it cannot sit behind the JWT authorizer.
+    const guestRoutes = this.httpApi.addRoutes({ path: '/v1/public/guest', methods: [apigwv2.HttpMethod.POST], integration, authorizer: noAuth });
 
     const stage = new apigwv2.HttpStage(this, 'DefaultStage', {
       httpApi: this.httpApi,
@@ -184,6 +194,13 @@ export class BackendStack extends Stack {
       autoDeploy: true,
       throttle: isDev ? { rateLimit: 20, burstLimit: 50 } : { rateLimit: 100, burstLimit: 200 },
     });
+    // Tighter cap on guest creation than on the rest of the API; the Lambda adds a per-IP hourly limit.
+    // The stage's per-route settings reference the route by key, so the route must exist first
+    // (without this dependency CloudFormation updates the stage before creating the route and fails).
+    (stage.node.defaultChild as apigwv2.CfnStage).addPropertyOverride('RouteSettings', {
+      'POST /v1/public/guest': { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 10 },
+    });
+    for (const route of guestRoutes) stage.node.addDependency(route);
 
     // --- Alarms -------------------------------------------------------------------------------
     this.alarmTopic = new sns.Topic(this, 'Alarms', { topicName: `${prefix}-alarms` });

@@ -1,18 +1,6 @@
-import { StyleSheet, View } from 'react-native';
+import { ListSkeleton } from '@/components/Skeleton';
 
-import { AppText } from '@/components/AppText';
-import { Spinner } from '@/components/Spinner';
-import { Spacing } from '@/constants/theme';
-import { useT } from '@/i18n';
-
-export function LoadingView({ label }: { label?: string }) {
-  const t = useT();
-  return (
-    <View style={styles.wrap}>
-      <Spinner size="large" />
-      <AppText variant="secondary">{label ?? t.common.loading}</AppText>
-    </View>
-  );
+/** Default loading placeholder: three skeleton cards (spinners are reserved for buttons). */
+export function LoadingView({ count = 3 }: { count?: number }) {
+  return <ListSkeleton count={count} />;
 }
-
-const styles = StyleSheet.create({ wrap: { padding: Spacing.xxl, alignItems: 'center', gap: Spacing.md } });

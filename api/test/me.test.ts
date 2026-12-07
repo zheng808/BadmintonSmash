@@ -69,3 +69,58 @@ describe('delete account', () => {
     expect((await call(ctx, 'GET', '/v1/me', { user: 'gone' })).status).toBe(404);
   });
 });
+
+describe('display name defaults from the identity provider', () => {
+  it('uses the Google given name, then the full name, then the email prefix', async () => {
+    const ctx = await createTestContext();
+    try {
+      ctx.directory.setIdentity('g1', { email: 'jane.doe@gmail.com', givenName: 'Jane', name: 'Jane Doe' });
+      ctx.directory.setIdentity('g2', { email: 'li.wei@gmail.com', name: '李伟' });
+      ctx.directory.setIdentity('g3', { email: 'john.smith@test.dev' });
+      ctx.directory.setIdentity('g4', { email: 'x@test.dev', givenName: 'J' });
+      expect((await call(ctx, 'GET', '/v1/me', { user: 'g1' })).body.displayName).toBe('Jane');
+      expect((await call(ctx, 'GET', '/v1/me', { user: 'g2' })).body.displayName).toBe('李伟');
+      expect((await call(ctx, 'GET', '/v1/me', { user: 'g3' })).body.displayName).toBe('john smith');
+      expect((await call(ctx, 'GET', '/v1/me', { user: 'g4' })).body.displayName).toBe('Player');
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+});
+
+describe('skill level', () => {
+  it('is optional, clearable with null, and shown on rosters to everyone', async () => {
+    const ctx = await createTestContext();
+    try {
+      await user(ctx, 'host');
+      await user(ctx, 'p1');
+      await user(ctx, 'viewer');
+      const set = await call(ctx, 'PUT', '/v1/me', { user: 'p1', body: { displayName: 'Pat', skillLevel: 'intermediate' } });
+      expect(set.status).toBe(200);
+      expect(set.body.skillLevel).toBe('intermediate');
+      const ev = await createEvent(ctx, 'host', { level: 'intermediate', shuttleBrand: 'Yonex AS-50' });
+      expect(ev.event.level).toBe('intermediate');
+      expect(ev.event.shuttleBrand).toBe('Yonex AS-50');
+      await join(ctx, ev.event.eventId, 'p1');
+      let d = await detail(ctx, ev.event.eventId, 'viewer');
+      expect(d.roster.find((s: { userId: string }) => s.userId === 'p1')!.skillLevel).toBe('intermediate');
+      // profile change propagates to the upcoming roster
+      await call(ctx, 'PUT', '/v1/me', { user: 'p1', body: { displayName: 'Pat', skillLevel: 'advanced' } });
+      d = await detail(ctx, ev.event.eventId, 'viewer');
+      expect(d.roster.find((s: { userId: string }) => s.userId === 'p1')!.skillLevel).toBe('advanced');
+      // clearing
+      const cleared = await call(ctx, 'PUT', '/v1/me', { user: 'p1', body: { displayName: 'Pat', skillLevel: null } });
+      expect(cleared.body.skillLevel).toBeUndefined();
+      d = await detail(ctx, ev.event.eventId, 'viewer');
+      expect(d.roster.find((s: { userId: string }) => s.userId === 'p1')!.skillLevel).toBeUndefined();
+      // event fields clear with null
+      const patched = await call(ctx, 'PATCH', `/v1/events/${ev.event.eventId}`, { user: 'host', body: { level: null, shuttleBrand: null } });
+      expect(patched.status).toBe(200);
+      expect(patched.body.event.level).toBeUndefined();
+      expect(patched.body.event.shuttleBrand).toBeUndefined();
+      expect((await call(ctx, 'PUT', '/v1/me', { user: 'p1', body: { displayName: 'Pat', skillLevel: 'pro' } })).status).toBe(400);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+});

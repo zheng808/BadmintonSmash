@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router';
 
+import { LanguageToggle } from '@/components/LanguageToggle';
 import { useTheme } from '@/hooks/use-theme';
 
 export default function AuthLayout() {
@@ -9,11 +10,12 @@ export default function AuthLayout() {
       screenOptions={{
         headerTitle: '',
         headerShadowVisible: false,
-        headerStyle: { backgroundColor: theme.background },
+        headerStyle: { backgroundColor: theme.bg },
         headerTintColor: theme.text,
-        contentStyle: { backgroundColor: theme.background },
-      }}>
-      <Stack.Screen name="sign-in" options={{ headerShown: false }} />
-    </Stack>
+        headerBackButtonDisplayMode: 'minimal',
+        headerRight: () => <LanguageToggle />,
+        contentStyle: { backgroundColor: theme.bg },
+      }}
+    />
   );
 }

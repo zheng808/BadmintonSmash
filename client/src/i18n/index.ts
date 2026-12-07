@@ -12,10 +12,11 @@ const dictionaries: Record<Locale, Messages> = { en, 'zh-CN': zhCN };
 
 export const LOCALE_LABELS: Record<Locale, string> = { en: 'English', 'zh-CN': '中文（简体）' };
 
+/** Chinese is the main language; English is an opt-in override from the Profile screen. */
+export const DEFAULT_LOCALE: Locale = 'zh-CN';
+
 export function detectLocale(): Locale {
-  const nav = (globalThis as { navigator?: { language?: string } }).navigator;
-  const tag = nav?.language || Intl.DateTimeFormat().resolvedOptions().locale || 'en';
-  return /^zh/i.test(tag) ? 'zh-CN' : 'en';
+  return DEFAULT_LOCALE;
 }
 
 let locale: Locale = detectLocale();

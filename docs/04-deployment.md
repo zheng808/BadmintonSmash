@@ -41,6 +41,51 @@ scripts/deploy-web.sh dev
 
 Prod is the same with `env=prod`. For a custom domain add `-c domain=smash.example.com -c hostedZoneId=Z... -c hostedZoneName=example.com`; outside us-east-1 also create the ACM certificate in us-east-1 manually and pass `-c certificateArn=` (CloudFront only accepts us-east-1 certificates).
 
+## Share page and guest sign-up
+
+Nothing extra to configure; two things to know after a deploy:
+
+- The Web stack now includes `Smash-<env>-share`, a Lambda behind the CloudFront `/e/*` behaviour that serves `index.html` with per-event Open Graph tags (EVT-15). It reads the event table by name (`smash-<env>`, or `-c tableName=`) and `index.html` from the web bucket, so deploy the web bundle (`web/deploy.sh <env>`) before expecting previews. The preview image is `web/public/og-image.jpg`, copied to the bucket root by the Vite build; the Expo web export does not include it.
+- The API Lambda gained `cognito-idp:AdminCreateUser` and `AdminSetUserPassword` for guest accounts (ACC-12), and the HTTP API has a `POST /v1/public/guest` route with its own throttle. Guests are real pool users named `guest-<uuid>@guest.badmintonsmash.invalid`; they count toward Cognito MAU (free to 10,000 on ESSENTIALS).
+
+## Custom domain for the web app
+
+The AWS account is on the Free Tier plan, which cannot register domains through Route 53, so the domain is bought at an outside registrar (Cloudflare Registrar, Namecheap, or a CIRA registrar for `.ca`). After that, two ways to run DNS:
+
+**Option A (recommended): Route 53 hosted zone, everything automated by CDK ($0.50/month)**
+
+```bash
+# 1. Create the zone and point the registrar's nameservers at it (4 NS records shown by this command)
+aws route53 create-hosted-zone --name example.ca --caller-reference "$(date +%s)" \
+  --query 'DelegationSet.NameServers' --output text
+
+# 2. CloudFront certificates must live in us-east-1; request one there with DNS validation
+aws acm request-certificate --region us-east-1 --domain-name play.example.ca \
+  --validation-method DNS --query CertificateArn --output text
+# add the CNAME it asks for to the zone (aws acm describe-certificate ... shows it), wait for ISSUED
+
+# 3. Deploy with the domain; the Web stack adds the alias records and the CloudFront alternate name
+cd infra && npx cdk deploy 'Smash-dev-*' -c env=dev ...usual flags... \
+  -c domain=play.example.ca -c hostedZoneId=Z... -c hostedZoneName=example.ca -c certificateArn=arn:aws:acm:us-east-1:...
+```
+
+**Option B: keep DNS at the registrar or Cloudflare (free, two manual records)**
+
+Same certificate request in us-east-1, but you add the ACM validation CNAME and a CNAME `play.example.ca → <DistributionDomainName>` at the registrar yourself (Cloudflare: proxy status "DNS only"). Deploy with `-c domain=play.example.ca -c certificateArn=...` and no hosted-zone flags.
+
+**After the domain is live, in this order**
+
+1. Deploy `Smash-<env>-Persistence` and `Smash-<env>-Backend` again with the same flags: the web URL feeds the Cognito app-client callback URLs and the API CORS list.
+2. `scripts/pull-env.sh <env>` then republish the web bundle, so the OAuth redirect and share links use the new URL.
+3. Google OAuth needs no change (its redirect URI is the Cognito domain), but existing guests keep their accounts only if the site is served from the same origin as before, so publish the domain before inviting real users.
+4. Google Maps: add `https://badmintonsmash.ca/*` (and `www`) to the Places API key's website restrictions in Google Cloud Console, or the venue picker stops working on the new origin.
+
+Current dev setup (2026-12-07): domain `badmintonsmash.ca`, hosted zone `Z073630733ML7IGTA64Y6`, certificate `arn:aws:acm:us-east-1:242803616154:certificate/f2715406-6f6f-46e8-b6a7-3f252527456e` (apex + www), deploy with `-c additionalDomains=www.badmintonsmash.ca` as well.
+
+**New-domain filtering (seen 2026-12-07):** Shaw/Rogers resolvers (64.59.144.93, 64.59.150.139) answered `badmintonsmash.ca` with 146.112.61.110, the Cisco Umbrella block page, while Google, Cloudflare and OpenDNS's public resolvers returned CloudFront. That is the "newly seen domain" category on Shaw's filtered DNS; it normally clears by itself within days. If it persists, file a categorization dispute at https://talosintelligence.com/reputation_center (domain owner) and re-check with `dig +short A badmintonsmash.ca @64.59.144.93`.
+
+Optional later: `api.example.ca` for the API (API Gateway custom domain, certificate in us-west-2) and `auth.example.ca` for the Cognito hosted domain (certificate in us-east-1); both change nothing functionally.
+
 ## Google sign-in (optional but P0 for prod)
 
 1. In Google Cloud Console create an OAuth client (Web application). Authorized redirect URI: `https://<CognitoDomain>/oauth2/idpresponse`, where `CognitoDomain` is the Backend stack output. The prefix comes from `-c cognitoDomainPrefix=`; the live dev environment uses `badmintonsmash-dev-6154` (so the URI is `https://badmintonsmash-dev-6154.auth.us-west-2.amazoncognito.com/oauth2/idpresponse`). Pass the same prefix on every deploy of that environment, otherwise CloudFormation replaces the domain and the Google client's URI stops matching.

@@ -10,6 +10,8 @@ export const DomainEventType = z.enum([
   'event.cancelled',
   'fee.finalized',
   'payment.recorded',
+  /** A player tapped "I've paid"; the host is asked to confirm. */
+  'payment.claimed',
 ]);
 export type DomainEventType = z.infer<typeof DomainEventType>;
 

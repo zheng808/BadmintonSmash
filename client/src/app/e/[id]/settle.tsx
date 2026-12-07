@@ -1,24 +1,25 @@
 import { computeSettlement, formatCents, selectPayers, SettlementInput, type PayerRule, type Signup } from '@badmintonsmash/shared';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { useEvent, useFinalize, useMe, useSettlement } from '@/api/hooks';
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
-import { Chip } from '@/components/Chip';
+import { Pill } from '@/components/Pill';
 import { useDialog } from '@/components/Dialog';
 import { EmptyState } from '@/components/EmptyState';
+import { StickyActionBar } from '@/components/StickyActionBar';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { FormSection } from '@/components/FormSection';
-import { LoadingView } from '@/components/LoadingView';
+import { ListSkeleton } from '@/components/Skeleton';
 import { MoneyField } from '@/components/MoneyField';
 import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { SwitchRow } from '@/components/SwitchRow';
 import { TextField } from '@/components/TextField';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing, StickyBarHeight } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
@@ -77,7 +78,7 @@ export default function SettleScreen() {
   if (q.isLoading || (isHost && existing.isLoading)) {
     return (
       <Screen>
-        <LoadingView />
+        <ListSkeleton />
       </Screen>
     );
   }
@@ -166,10 +167,33 @@ export default function SettleScreen() {
     setIncludeLateCancels((prev) => (prev.includes(userId) ? prev.filter((u) => u !== userId) : [...prev, userId]));
 
   return (
-    <Screen>
+    <View style={styles.root}>
+      <View style={[styles.pinned, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
+        <View style={styles.pinnedInner}>
+          <View style={styles.flex}>
+            <AppText variant="caption">{t.settle.totalLabel}</AppText>
+            <AppText variant="title" tabular>
+              {formatCents(result.totalCents, currency)}
+            </AppText>
+          </View>
+          <View style={styles.pinnedStat}>
+            <AppText variant="caption">{t.settle.payerCount}</AppText>
+            <AppText variant="heading" tabular>
+              {result.payerCount}
+            </AppText>
+          </View>
+          <View style={styles.pinnedStat}>
+            <AppText variant="caption">{t.settle.perPlayer}</AppText>
+            <AppText variant="heading" tabular color="primary">
+              {formatCents(result.perPlayerCents, currency)}
+            </AppText>
+          </View>
+        </View>
+        {existing.data ? <Pill label={`${t.settle.finalized} · v${existing.data.version}`} variant="paid" small /> : null}
+      </View>
+      <Screen bottomInset={StickyBarHeight}>
       {!canSettle ? <ErrorBanner tone="info" message={t.settle.notYet} /> : null}
       {finalize.isError ? <ErrorBanner message={errorMessage(finalize.error)} /> : null}
-      {existing.data ? <Chip label={`${t.settle.finalized} · v${existing.data.version}`} tone="success" /> : null}
 
       <FormSection title={t.settle.title}>
         <MoneyField label={t.settle.courtCost} cents={courtCostCents} onChangeCents={setCourtCostCents} currency={currency} error={errors.courtCostCents} />
@@ -241,7 +265,6 @@ export default function SettleScreen() {
         ) : null}
       </Card>
 
-      <Button title={existing.data ? t.settle.refinalize : t.settle.finalize} onPress={() => void onFinalize()} loading={finalize.isPending} disabled={!canSettle} />
 
       {warnings.length > 0 ? (
         <Card>
@@ -263,18 +286,25 @@ export default function SettleScreen() {
           {signups
             .filter((s) => s.amountOwedCents !== undefined)
             .map((s) => (
-              <Pressable key={s.userId} style={[styles.payerRow, { borderColor: theme.border }]}>
+              <View key={s.userId} style={[styles.payerRow, { borderColor: theme.border }]}>
                 <AppText style={styles.flex}>{s.displayName}</AppText>
-                <AppText variant="secondary">{formatCents(s.amountOwedCents ?? 0, currency)}</AppText>
-                <Chip
+                <AppText variant="secondary" tabular>
+                  {formatCents(s.amountOwedCents ?? 0, currency)}
+                </AppText>
+                <Pill
                   label={s.paymentStatus === 'paid' ? t.event.paid : s.paymentStatus === 'waived' ? t.event.waived : s.claimedPaidAt ? t.event.claimedPaid : t.event.unpaid}
-                  tone={s.paymentStatus === 'paid' ? 'success' : s.paymentStatus === 'waived' ? 'neutral' : s.claimedPaidAt ? 'info' : 'warning'}
+                  variant={s.paymentStatus === 'paid' ? 'paid' : s.paymentStatus === 'waived' ? 'waived' : s.claimedPaidAt ? 'info' : 'unpaid'}
+                  small
                 />
-              </Pressable>
+              </View>
             ))}
         </Card>
       ) : null}
-    </Screen>
+      </Screen>
+      <StickyActionBar helper={`${t.settle.perPlayer} ${formatCents(result.perPlayerCents, currency)}`} caption={`${t.settle.payerCount} ${result.payerCount} · ${formatCents(result.totalCents, currency)}`}>
+        <Button title={existing.data ? t.settle.refinalize : t.settle.finalize} onPress={() => void onFinalize()} loading={finalize.isPending} disabled={!canSettle} fullWidth />
+      </StickyActionBar>
+    </View>
   );
 }
 
@@ -282,16 +312,22 @@ function Line({ label, value, strong }: { label: string; value: string; strong?:
   return (
     <View style={styles.line}>
       <AppText variant="secondary">{label}</AppText>
-      <AppText variant={strong ? 'heading' : 'bodyBold'}>{value}</AppText>
+      <AppText variant={strong ? 'heading' : 'bodyStrong'} tabular>
+        {value}
+      </AppText>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
+  pinned: { paddingHorizontal: Spacing.x4, paddingVertical: Spacing.x3, borderBottomWidth: StyleSheet.hairlineWidth, gap: Spacing.x2 },
+  pinnedInner: { flexDirection: 'row', alignItems: 'flex-end', gap: Spacing.x4, width: '100%', maxWidth: 640, alignSelf: 'center' },
+  pinnedStat: { alignItems: 'flex-end', gap: 2 },
   gap: { gap: Spacing.sm },
   flex: { flex: 1 },
   line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   overrideRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   overrideField: { width: 140 },
-  payerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, borderTopWidth: 1, paddingVertical: Spacing.sm },
+  payerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: Spacing.sm, borderRadius: Radius.sm },
 });

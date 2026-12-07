@@ -11,12 +11,14 @@ export type UiLocale = 'en' | 'zh-CN' | 'zh-TW';
 const STORAGE_KEY = 'i18n:locale';
 const dictionaries: Record<UiLocale, Messages> = { en, 'zh-CN': zhCN, 'zh-TW': zhTW };
 
-export const LOCALE_LABELS: Record<UiLocale, string> = { en: 'English', 'zh-CN': '中文（简体）', 'zh-TW': '中文（繁體）' };
+// Simplified Chinese is the product's main language and the default for everyone; the others are opt-in switches.
+export const LOCALE_LABELS: Record<UiLocale, string> = { 'zh-CN': '中文（简体）', 'zh-TW': '中文（繁體）', en: 'English' };
 
+export const DEFAULT_LOCALE: UiLocale = 'zh-CN';
+
+/** The default does not follow the device language on purpose: the community is Chinese-first. */
 export function detectLocale(): UiLocale {
-  const tag = (typeof navigator === 'undefined' ? '' : navigator.language) || 'en';
-  if (/^zh/i.test(tag)) return /tw|hk|mo|hant/i.test(tag) ? 'zh-TW' : 'zh-CN';
-  return 'en';
+  return DEFAULT_LOCALE;
 }
 
 function readStored(): UiLocale | undefined {

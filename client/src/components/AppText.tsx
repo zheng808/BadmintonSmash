@@ -1,29 +1,47 @@
 import { StyleSheet, Text, type TextProps } from 'react-native';
 
-import { Fonts, type ThemeColor } from '@/constants/theme';
+import { FontFamily, Type, type ThemeColor, type TypeStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
-export type TextVariant = 'title' | 'heading' | 'subheading' | 'body' | 'bodyBold' | 'secondary' | 'small' | 'label' | 'mono';
+/** Type scale from the design system plus a few legacy aliases kept for older call sites. */
+export type TextVariant = TypeStyle | 'subheading' | 'secondary' | 'small' | 'mono';
 
 export interface AppTextProps extends TextProps {
   variant?: TextVariant;
   color?: ThemeColor;
+  /** Tabular figures for money and counts. */
+  tabular?: boolean;
+  align?: 'left' | 'center' | 'right';
 }
 
-export function AppText({ variant = 'body', color, style, ...rest }: AppTextProps) {
+const ALIAS: Record<Exclude<TextVariant, TypeStyle>, { type: TypeStyle; color: ThemeColor }> = {
+  subheading: { type: 'heading', color: 'text' },
+  secondary: { type: 'body', color: 'textSecondary' },
+  small: { type: 'caption', color: 'textSecondary' },
+  mono: { type: 'caption', color: 'textSecondary' },
+};
+
+export function AppText({ variant = 'body', color, tabular, align, style, ...rest }: AppTextProps) {
   const theme = useTheme();
-  const defaultColor: ThemeColor = variant === 'secondary' || variant === 'small' || variant === 'label' ? 'textSecondary' : 'text';
-  return <Text style={[{ color: theme[color ?? defaultColor], fontFamily: Fonts?.sans }, styles[variant], style]} {...rest} />;
+  const alias = (ALIAS as Record<string, { type: TypeStyle; color: ThemeColor } | undefined>)[variant];
+  const type: TypeStyle = alias ? alias.type : (variant as TypeStyle);
+  const defaultColor: ThemeColor = alias ? alias.color : type === 'caption' || type === 'label' ? 'textSecondary' : 'text';
+  return (
+    <Text
+      style={[
+        Type[type],
+        { color: theme[color ?? defaultColor], fontFamily: FontFamily },
+        tabular && styles.tabular,
+        align && { textAlign: align },
+        variant === 'mono' && styles.mono,
+        style,
+      ]}
+      {...rest}
+    />
+  );
 }
 
 const styles = StyleSheet.create({
-  title: { fontSize: 28, lineHeight: 34, fontWeight: '700' },
-  heading: { fontSize: 20, lineHeight: 26, fontWeight: '700' },
-  subheading: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
-  body: { fontSize: 16, lineHeight: 22 },
-  bodyBold: { fontSize: 16, lineHeight: 22, fontWeight: '600' },
-  secondary: { fontSize: 15, lineHeight: 20 },
-  small: { fontSize: 13, lineHeight: 18 },
-  label: { fontSize: 13, lineHeight: 18, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4 },
-  mono: { fontSize: 14, lineHeight: 20, fontFamily: Fonts?.mono },
+  tabular: { fontVariant: ['tabular-nums'] },
+  mono: { fontFamily: 'monospace' },
 });

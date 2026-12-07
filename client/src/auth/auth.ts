@@ -113,6 +113,26 @@ export async function signInWithGoogle(): Promise<void> {
   await signInWithRedirect({ provider: 'Google' });
 }
 
+/**
+ * Guest upgrade (ACC-12): set a new email on the pool user and verify it with a code. Until the
+ * code is confirmed the address is unverified, so one-time-code sign-in with it is not possible.
+ */
+export async function attachEmailStart(email: string): Promise<'code' | 'done'> {
+  const { updateUserAttribute } = await import('aws-amplify/auth');
+  const out = await updateUserAttribute({ userAttribute: { attributeKey: 'email', value: email } });
+  return out.nextStep.updateAttributeStep === 'CONFIRM_ATTRIBUTE_WITH_CODE' ? 'code' : 'done';
+}
+
+export async function attachEmailConfirm(code: string): Promise<void> {
+  const { confirmUserAttribute } = await import('aws-amplify/auth');
+  await confirmUserAttribute({ userAttributeKey: 'email', confirmationCode: code });
+}
+
+export async function resendAttachEmailCode(): Promise<void> {
+  const { sendUserAttributeVerificationCode } = await import('aws-amplify/auth');
+  await sendUserAttributeVerificationCode({ userAttributeKey: 'email' });
+}
+
 /** True when running inside WeChat's in-app browser, which blocks Google OAuth. */
 export function isWeChatBrowser(): boolean {
   const ua = (globalThis as { navigator?: { userAgent?: string } }).navigator?.userAgent ?? '';
@@ -129,6 +149,8 @@ const FRIENDLY: Record<string, string> = {
   InvalidParameterException: 'Please check the values you entered.',
   TooManyRequestsException: 'Too many requests. Try again shortly.',
   EmptyChallengeResponse: 'Enter the code from your email.',
+  AliasExistsException: 'That email already belongs to another account. Sign in with it instead.',
+  UserAlreadyAuthenticatedException: 'You are already signed in.',
 };
 
 export function describeAuthError(e: unknown): string {

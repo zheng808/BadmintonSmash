@@ -1,13 +1,18 @@
 import type { Profile, UpdateProfileInput } from '@badmintonsmash/shared';
 import type { Deps } from '../deps';
-import { AppError, notFound } from '../errors';
+import { AppError, conflict, notFound } from '../errors';
 import { signupIndexKeys } from '../repo/keys';
 import { ConditionFailedError } from '../repo/store';
 import { cancelEvent } from './events';
 import { leaveEvent } from './leave';
 
-function defaultDisplayName(email: string): string {
-  const local = email.split('@')[0] ?? 'player';
+/** First name from the IdP when present (Google), else the full name, else the email prefix. */
+export function defaultDisplayName(identity: { email: string; givenName?: string; name?: string }): string {
+  for (const candidate of [identity.givenName, identity.name]) {
+    const n = candidate?.trim().slice(0, 40);
+    if (n && n.length >= 2) return n;
+  }
+  const local = identity.email.split('@')[0] ?? 'player';
   const name = local.replace(/[._-]+/g, ' ').trim().slice(0, 40);
   return name.length >= 2 ? name : 'Player';
 }
@@ -16,13 +21,14 @@ function defaultDisplayName(email: string): string {
 export async function ensureProfile(deps: Deps, userId: string, emailHint?: string): Promise<Profile> {
   const existing = await deps.users.get(userId);
   if (existing) return existing;
-  const email = (await deps.userDirectory.getEmail(userId)) ?? emailHint;
+  const identity = await deps.userDirectory.getIdentity(userId);
+  const email = identity?.email ?? emailHint;
   if (!email) throw notFound('User');
   const nowIso = deps.now().toISOString();
   const profile: Profile = {
     userId,
     email,
-    displayName: defaultDisplayName(email),
+    displayName: defaultDisplayName({ email, ...(identity ?? {}) }),
     paymentHandles: {},
     notificationPrefs: { emailNonEssential: true },
     eventDefaults: {},
@@ -47,14 +53,20 @@ export async function updateProfile(deps: Deps, userId: string, input: UpdatePro
   if (input.notificationPrefs) set.notificationPrefs = { ...prev.notificationPrefs, ...input.notificationPrefs };
   if (input.eventDefaults) set.eventDefaults = { ...prev.eventDefaults, ...input.eventDefaults };
   if (input.locale) set.locale = input.locale;
+  // `null` clears the level; `undefined` in a set map is stored as an attribute removal.
+  if ('skillLevel' in input) set.skillLevel = input.skillLevel ?? undefined;
   const updated = await deps.users.update(userId, { set });
 
-  if (updated.displayName !== prev.displayName) {
-    // Keep denormalised names fresh on upcoming rosters and hosted events (bounded, best effort).
+  const nameChanged = updated.displayName !== prev.displayName;
+  const levelChanged = updated.skillLevel !== prev.skillLevel;
+  if (nameChanged || levelChanged) {
+    // Keep denormalised names/levels fresh on upcoming rosters and hosted events (bounded, best effort).
     const upcoming = await deps.signups.listByUser(userId, { scope: 'upcoming', nowIso, limit: 50 });
     for (const s of upcoming.items) {
-      await deps.signups.update(s.eventId, userId, { set: { displayName: updated.displayName } });
+      await deps.signups.update(s.eventId, userId, { set: { displayName: updated.displayName, skillLevel: updated.skillLevel } });
     }
+  }
+  if (nameChanged) {
     const hosted = await deps.events.listByHost(userId, { scope: 'upcoming', nowIso, limit: 50 });
     for (const e of hosted.items) {
       await deps.store.update({ PK: `EVENT#${e.eventId}`, SK: 'META' }, { set: { hostDisplayName: updated.displayName } });
@@ -89,3 +101,15 @@ export async function deleteAccount(deps: Deps, userId: string): Promise<void> {
 
 /** Re-point a signup's user index after a profile is deleted (kept for reference). */
 export const _signupIndexKeys = signupIndexKeys;
+
+/**
+ * Copies a verified email from the identity provider onto the profile. Used after a guest attaches
+ * an email (the client verifies it with the pool directly); idempotent for everyone else.
+ */
+export async function syncEmail(deps: Deps, userId: string): Promise<Profile> {
+  const prev = await ensureProfile(deps, userId);
+  const identity = await deps.userDirectory.getIdentity(userId);
+  if (!identity?.email || !identity.emailVerified) throw conflict('Verify an email address first');
+  if (prev.email === identity.email) return prev;
+  return deps.users.update(userId, { set: { email: identity.email, updatedAt: deps.now().toISOString() } });
+}

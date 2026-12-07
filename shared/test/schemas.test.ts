@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CreateEventInput, UpdateEventInput, UpdateProfileInput, SettlementInput, Timezone } from '../src';
+import { CreateEventInput, UpdateEventInput, UpdateProfileInput, SettlementInput, SignupPublic, Timezone } from '../src';
 import { parseMoneyToCents, formatCents } from '../src/money';
 
 const valid = {
@@ -75,5 +75,25 @@ describe('Venue place fields', () => {
     const venue = { name: 'Richmond Oval', address: '6111 River Rd, Richmond, BC', placeId: 'ChIJ123', lat: 49.17, lng: -123.15 };
     expect(CreateEventInput.safeParse({ ...valid, venue }).success).toBe(true);
     expect(CreateEventInput.safeParse({ ...valid, venue: { ...venue, lat: 95 } }).success).toBe(false);
+  });
+});
+
+describe('skill level and shuttle brand', () => {
+  it('are optional on events and profiles, clearable on update, and validated', () => {
+    expect(CreateEventInput.safeParse({ ...valid, level: 'intermediate', shuttleBrand: 'Yonex AS-50' }).success).toBe(true);
+    expect(CreateEventInput.safeParse({ ...valid, level: 'pro' }).success).toBe(false);
+    expect(UpdateEventInput.safeParse({ level: null, shuttleBrand: null }).success).toBe(true);
+    expect(UpdateProfileInput.safeParse({ displayName: 'Alex', skillLevel: 'advanced' }).success).toBe(true);
+    expect(UpdateProfileInput.safeParse({ displayName: 'Alex', skillLevel: null }).success).toBe(true);
+    expect(UpdateProfileInput.safeParse({ displayName: 'Alex', skillLevel: 'expert' }).success).toBe(false);
+  });
+});
+
+describe('payment visibility contract', () => {
+  it('SignupPublic carries paymentStatus but never amounts or claims', () => {
+    const keys = Object.keys(SignupPublic.shape);
+    expect(keys).toContain('paymentStatus');
+    expect(keys).not.toContain('amountOwedCents');
+    expect(keys).not.toContain('claimedPaidAt');
   });
 });

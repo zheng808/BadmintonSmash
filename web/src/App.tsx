@@ -1,12 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
 import { queryClient } from '@/api/query-client';
-import { SessionProvider, useSession } from '@/auth/session';
+import { IdentityProvider } from '@/auth/identity';
+import { SessionProvider } from '@/auth/session';
 import { Layout } from '@/components/Layout';
 import { ToastProvider } from '@/components/Toast';
-import { Spinner } from '@/components/ui';
 import { EventDetailPage } from '@/pages/EventDetail';
 import { EventEditPage, EventNewPage } from '@/pages/EventEdit';
 import { ExplorePage } from '@/pages/Explore';
@@ -16,40 +15,38 @@ import { NotFoundPage } from '@/pages/NotFound';
 import { ProfilePage } from '@/pages/Profile';
 import { RosterPage } from '@/pages/Roster';
 import { SettlePage } from '@/pages/Settle';
+import { SharePage } from '@/pages/Share';
 import { SignInPage } from '@/pages/SignIn';
 
-function RequireAuth({ children }: { children: ReactNode }) {
-  const { session } = useSession();
-  const location = useLocation();
-  if (session.status === 'loading') return <Spinner />;
-  if (session.status === 'signedOut') {
-    const redirect = encodeURIComponent(`${location.pathname}${location.search}`);
-    return <Navigate to={`/sign-in?redirect=${redirect}`} replace />;
-  }
-  return <>{children}</>;
-}
-
+/**
+ * No route demands a login: the nickname is the identity (guest accounts), sign-in only attaches or
+ * recovers an account. Pages that need a user call useEnsureIdentity() right before the action, and
+ * host-only pages send non-hosts back to the session page.
+ */
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
         <ToastProvider>
           <BrowserRouter>
-            <Routes>
-              <Route element={<Layout />}>
-                <Route index element={<RequireAuth><HomePage /></RequireAuth>} />
-                <Route path="sign-in" element={<SignInPage />} />
-                <Route path="explore" element={<ExplorePage />} />
-                <Route path="events/new" element={<RequireAuth><EventNewPage /></RequireAuth>} />
-                <Route path="e/:id" element={<EventDetailPage />} />
-                <Route path="e/:id/edit" element={<RequireAuth><EventEditPage /></RequireAuth>} />
-                <Route path="e/:id/roster" element={<RequireAuth><RosterPage /></RequireAuth>} />
-                <Route path="e/:id/settle" element={<RequireAuth><SettlePage /></RequireAuth>} />
-                <Route path="money" element={<RequireAuth><MoneyPage /></RequireAuth>} />
-                <Route path="profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
-                <Route path="*" element={<NotFoundPage />} />
-              </Route>
-            </Routes>
+            <IdentityProvider>
+              <Routes>
+                <Route element={<Layout />}>
+                  <Route index element={<HomePage />} />
+                  <Route path="sign-in" element={<SignInPage />} />
+                  <Route path="explore" element={<ExplorePage />} />
+                  <Route path="events/new" element={<EventNewPage />} />
+                  <Route path="e/:id" element={<EventDetailPage />} />
+                  <Route path="e/:id/edit" element={<EventEditPage />} />
+                  <Route path="e/:id/roster" element={<RosterPage />} />
+                  <Route path="e/:id/settle" element={<SettlePage />} />
+                  <Route path="e/:id/share" element={<SharePage />} />
+                  <Route path="money" element={<MoneyPage />} />
+                  <Route path="profile" element={<ProfilePage />} />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Route>
+              </Routes>
+            </IdentityProvider>
           </BrowserRouter>
         </ToastProvider>
       </SessionProvider>

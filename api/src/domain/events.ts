@@ -53,6 +53,8 @@ export async function createEvent(deps: Deps, hostId: string, input: CreateEvent
     timezone: input.timezone,
     capacity: input.capacity,
     ...(input.courts !== undefined ? { courts: input.courts } : {}),
+    ...(input.level !== undefined ? { level: input.level } : {}),
+    ...(input.shuttleBrand ? { shuttleBrand: input.shuttleBrand } : {}),
     ...(input.signupOpensAt ? { signupOpensAt: normalizeIso(input.signupOpensAt) } : {}),
     ...(input.signupClosesAt ? { signupClosesAt: normalizeIso(input.signupClosesAt) } : {}),
     ...(input.cancelDeadlineHours !== undefined ? { cancelDeadlineHours: input.cancelDeadlineHours } : {}),

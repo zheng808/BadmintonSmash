@@ -59,9 +59,9 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 
 | ID | Requirement | Pri |
 |---|---|---|
-| ACC-1 | Sign-in is passwordless: the user enters their email and receives a one-time code (sign-up and returning sign-in use the same flow, so the email is verified by construction). | P0 |
+| ACC-1 | Sign-in is passwordless: the user enters their email and receives a one-time code (sign-up and returning sign-in use the same flow, so the email is verified by construction). Email is optional: see ACC-12 for nickname-only guests. | P0 |
 | ACC-2 | Password sign-in remains available as a secondary option for users who set one; password reset by email code. | P1 |
-| ACC-3 | Profile has display name (required, 2–40 chars), optional phone, optional avatar. | P0 |
+| ACC-3 | Profile has display name (required, 2–40 chars), optional phone, optional avatar, optional skill level (beginner / intermediate / advanced) shown next to the name on rosters. | P0 |
 | ACC-4 | Organisers can store payment handles on their profile (e-Transfer email, WeChat Pay ID, Alipay, Venmo, Zelle, PayPal.me, free text). These are shown to players on events the user hosts. | P0 |
 | ACC-5 | Users can delete their account. Their signups are anonymised, events they host are cancelled if upcoming. | P0 |
 | ACC-6 | Sign in with Google (web, Android, iOS) through Cognito federation. | P0 |
@@ -69,13 +69,15 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 | ACC-8 | Inside WeChat's in-app browser Google blocks sign-in (403 `disallowed_useragent`). The app detects the `MicroMessenger` user agent, hides the Google button, and shows "Open in Safari/Chrome" instructions plus the email option. | P0 |
 | ACC-9 | Sign in with WeChat, keyed by WeChat `unionid`, bridged into Cognito. Blocked on a verified WeChat Open Platform account (overseas company verification: US$99, 7–15 working days). | P1 |
 | ACC-10 | Sign in with Apple. Required by App Store guideline 4.8 once Google sign-in ships in the iOS build. | P1 (before iOS store release) |
-| ACC-11 | Users choose UI language (English or 简体中文); default follows the device locale. | P0 |
+| ACC-11 | UI language defaults to 简体中文. An always-visible header toggle ("EN" / "中文", also on the public event page and sign-in screen) switches language; the choice persists on the device and on the profile when signed in. The Profile screen keeps a language setting too. | P0 |
+| ACC-13 | **No screen requires an account.** Nothing redirects a visitor to sign-in. The nickname prompt appears on the first action that needs an identity (join, create a session, claim a payment) and creates a guest account on the spot. The sign-in page exists only behind "已有账号？登录" links and the Profile "attach an account" entry. | P0 |
+| ACC-12 | **Guest (nickname-only) accounts.** A visitor can join from a share link by typing a nickname, with no email or code. The app creates a real user (random permanent secret kept on the device) so signups, money and hosting work exactly as for any user. Guests may host. Guests get no email notifications and cannot sign in on another device until they **attach an email** from Profile (verified by one-time code); the hosting flow nudges guest hosts to do so. Guest creation is rate-limited per IP. Signing out as a guest without an attached email abandons the account, and the app says so first. | P0 |
 
 ### 5.2 Events
 
 | ID | Requirement | Pri |
 |---|---|---|
-| EVT-1 | An authenticated user can create an event with: title (required), description (optional, markdown-lite plain text), venue (name required; address, map link, Google Places id and coordinates filled by a Places autocomplete picker on web, with Vancouver and Richmond as the examples), start date-time (required), end date-time (required, after start), time zone (defaults to device), capacity (required, 1–200), number of courts (optional). | P0 |
+| EVT-1 | An authenticated user can create an event with: title (required), description (optional, markdown-lite plain text), venue (name required; address, map link, Google Places id and coordinates filled by a Places autocomplete picker on web, with Vancouver and Richmond as the examples), start date-time (required), end date-time (required, after start), time zone (defaults to device), capacity (required, 1–200), number of courts (optional), target level (optional: beginner / intermediate / advanced, informational only), shuttlecock brand (optional free text, e.g. Yonex AS-50). | P0 |
 | EVT-2 | Fee mode is one of **Fixed** (amount per player known now) or **Settle after** (costs entered after the session). Currency is CAD or USD per event, default from the host's last event. | P0 |
 | EVT-3 | Visibility is **Link only** (anyone with the link can view and sign up) or **Public** (also appears in the public upcoming list). Default: link only. | P0 |
 | EVT-4 | Optional signup window: opens-at and closes-at. Outside the window the join button is disabled with a reason. Default: opens on publish, closes at event start. | P0 |
@@ -84,6 +86,8 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 | EVT-7 | Host can cancel an event. All confirmed and waitlisted players are notified. Cancelled events cannot be reopened. | P0 |
 | EVT-8 | Host can duplicate an event (copies everything except date, roster and settlement). | P0 |
 | EVT-9 | Every event has a short share link (web URL that also opens the mobile app when installed). | P0 |
+| EVT-15 | The share link previews as the session in chat apps (WeChat, iMessage, WhatsApp): title, venue, date, spots left and host in the page title, description and Open Graph tags, plus a branded preview image. Drafts and unknown ids preview as the generic app. | P0 |
+| EVT-16 | **Share kit.** After creating a session the host lands on a share screen with the link, the 接龙 roster text (with preview) and, for guest hosts, the attach-email nudge; the same screen is reachable from the event's host tools. | P0 |
 | EVT-10 | Lifecycle: `draft → open → closed → completed`, plus `cancelled` from any pre-completed state. `closed` means signups are closed (window ended or host closed it). `completed` is set by the host after the session or automatically 24 h after end time. | P0 |
 | EVT-11 | The host is automatically a confirmed participant unless they untick "I'm playing" when creating the event. | P0 |
 | EVT-12 | Recurring events (weekly, every N weeks) generate the next occurrence when the current one completes. | P1 |
@@ -96,15 +100,15 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 |---|---|---|
 | SGN-1 | A signed-in user can join an open event. If confirmed count < capacity they are **confirmed**; otherwise they are **waitlisted** with a position. | P0 |
 | SGN-2 | Capacity is enforced atomically: two simultaneous joins for the last spot result in exactly one confirmed and one waitlisted. | P0 |
-| SGN-3 | A user can leave an event. If they were confirmed, the earliest waitlisted player is promoted automatically and notified. Promotion repeats while spots and waitlisted players remain. | P0 |
+| SGN-3 | A user can cancel their sign-up (取消报名) at any time while sign-ups are open or closed, from a control that is visible without scrolling on the event page (sticky bar) and from a 我的报名 card directly under the hero; it always asks for confirmation and warns about late cancellation. If they were confirmed, the earliest waitlisted player is promoted automatically and notified. Promotion repeats while spots and waitlisted players remain. | P0 |
 | SGN-4 | A user who left can rejoin; they go to the back of the queue (new position). | P0 |
 | SGN-5 | Waitlist order is strictly first-come. Positions shown to players are 1-based and recomputed after each change. | P0 |
 | SGN-6 | Host can remove a participant (with optional reason, notified) and can manually add a participant by email if that user has an account. | P0 |
-| SGN-7 | Roster shows confirmed players, then waitlist in order, each with name, join time, payment status (after settlement) and attendance. Players see names only; hosts see everything. | P0 |
+| SGN-7 | Roster shows confirmed players, then waitlist in order, each with name, join time, payment status and attendance. Everyone sees names, levels and a ✅ for players marked paid (接龙 habit); amounts and "claimed paid" state are host-only. The 接龙 text appends ✅ to paid names. | P0 |
 | SGN-8 | Players can add a note to their signup (e.g. "arriving 7:30"). | P0 |
 | SGN-9 | Guests: a signup may include up to N guests who count toward capacity. | P1 |
 | SGN-10 | Players receive a reminder 24 h before the event. | P1 |
-| SGN-11 | Anyone on the event can copy or share the roster as 接龙-style text (title, date, venue, then `1. Name` per confirmed player, then a waitlist section) for pasting into the WeChat group. | P0 |
+| SGN-11 | Anyone on the event can copy or share the roster as 接龙-style text (title, date, venue, then `1. Name` per confirmed player, then a waitlist section, then how many spots are left and a `报名 👉 <link>` call to action) for pasting into the WeChat group. | P0 |
 
 ### 5.4 Attendance
 
@@ -122,8 +126,8 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 | FEE-3 | Settlement form (host, any time after event start): court cost, number of shuttlecocks used, cost per shuttlecock (prefilled from the host's last settlement), other costs with a label, and who pays: **attended players** (default) or **all confirmed players**. Late-cancelled players can be toggled in individually. | P0 |
 | FEE-4 | The app computes total = court + shuttles × unit cost + other, and per-player share = ceil(total ÷ payer count) in cents. The host sees the breakdown and can override the per-player amount or an individual player's amount before finalising. | P0 |
 | FEE-5 | On **Finalise**, each payer's signup gets an amount owed and status **unpaid**; players are notified with the amount and the host's payment handles. Finalising can be re-done (amounts recalculated for unpaid players; paid players keep their recorded amount and a warning is shown if it differs). | P0 |
-| FEE-6 | Host can mark each player **paid**, **unpaid**, or **waived**. Players can tap "I've paid" which sets a **claimed paid** flag the host confirms. | P0 |
-| FEE-7 | Event page shows a payment summary to the host: collected, outstanding, waived; and a per-player list. | P0 |
+| FEE-6 | Host can mark each player **paid**, **unpaid**, or **waived** at any time after they are confirmed, before or after settlement (for settle-after events the amount is filled in at settlement; an estimate is used until then). Players can tap "I've paid" as soon as they are confirmed; it sets a **claimed paid** flag, notifies the host, and shows as 已标记，待组织者确认 until the host confirms. | P0 |
+| FEE-7 | Event page shows a 收款 card to the host whenever a fee is fixed, an estimate exists, or settlement is finalised: 已收 n · 待确认 n · 未付 n and one row per confirmed player (tap to mark paid, claims highlighted, waive from the row sheet). | P0 |
 | FEE-8 | Players have a "Money" screen listing every event where they owe money, with amount, host payment handles, and status. | P0 |
 | FEE-9 | Payment reminders: host can send one reminder per 24 h to all unpaid players. | P1 |
 | FEE-10 | Host can change fee mode from settle-after to fixed (or vice versa) until finalised. | P0 |
@@ -132,10 +136,10 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 
 | ID | Requirement | Pri |
 |---|---|---|
-| DSC-1 | Home shows **My upcoming** (events I'm in, soonest first) and **Hosting** (events I host). | P0 |
+| DSC-1 | Home shows **My upcoming** (events I'm in, soonest first) and **Hosting** (events I host). Without an identity yet, Home shows a welcome card (nickname is all you need) above the public upcoming events, and every tab stays usable. | P0 |
 | DSC-2 | **Explore** lists public open events, soonest first, optionally filtered by text. | P0 |
 | DSC-3 | **Past** lists completed events I was in, newest first, with amount owed if any. | P0 |
-| DSC-4 | Opening a share link while signed out shows the event read-only with a sign-in prompt; after sign-in the user lands back on the event. | P0 |
+| DSC-4 | Opening a share link while signed out shows the event read-only with a **nickname box and Join button** (ACC-12) and a smaller "Have an account? Sign in" link; after either path the user lands back on the event, signed in. | P0 |
 
 ### 5.7 Notifications
 
@@ -200,7 +204,7 @@ Each of the 12 payers gets "You owe $10.40 to Alex. e-Transfer: alex@example.com
 | Privacy | PII limited to email, display name, optional phone. Phone is shown only to hosts of events the user is in. Account deletion within 24 h. No analytics SDKs that sell data. |
 | Cost | Idle cost under $1/month excluding optional custom domain. Under $10/month at 500 monthly active users. |
 | Accessibility | Tappable targets ≥ 44 pt, labelled controls, colour is never the only status indicator, dynamic type on mobile. |
-| Localisation | English and Simplified Chinese (zh-CN) in v1, one message file per language, default from device locale with a manual switch. Emails are bilingual (English then 中文) so mixed groups need no per-user setting. Currency formatted per event currency; times in the event time zone. |
+| Localisation | Simplified Chinese (zh-CN) is the main language and the default for everyone; English is an optional switch on the Profile screen (persisted). Emails are bilingual, 中文 first then English, so mixed groups need no per-user setting. Currency formatted per event currency; times in the event time zone. |
 | Offline | App opens with cached last state and shows a banner; mutations require connectivity. |
 | Observability | Structured logs, request IDs on every response, alarms on API 5xx and queue failures. |
 
@@ -290,3 +294,5 @@ Open questions for the product owner:
 5. Google Places venue picker is P0 per the organiser brief; it needs a Google Cloud billing account and a browser-restricted Maps API key (`VITE_GOOGLE_MAPS_KEY` / `EXPO_PUBLIC_GOOGLE_MAPS_KEY`).
 6. Two web clients exist today (Expo static web in `client/`, Vite SPA in `web/`); decide which ships, or whether native store apps are required at all.
 7. Account linking: a user who signs in with an email code and later with Google (same email) gets two separate accounts. Link them automatically with a Cognito pre-sign-up trigger, or enforce one method per email?
+8. Should sign-in be optional, with a nickname-only guest mode as the default entry (like 雪友拼车)? See [07-guest-mode-proposal.md](07-guest-mode-proposal.md).
+9. Play history (times played, played-together counts) and session reminders: see [09-play-history-and-reminders-proposal.md](09-play-history-and-reminders-proposal.md) for the brainstorm and the decisions needed.

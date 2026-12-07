@@ -21,6 +21,8 @@ export interface SmashConfig {
   hostedZoneId: string | undefined;
   hostedZoneName: string | undefined;
   certificateArn: string | undefined;
+  /** Extra host names served by the same distribution and certificate (e.g. www.example.ca). */
+  additionalDomains: string[];
   /** GitHub repo (owner/name) trusted by the OIDC deploy role. */
   githubRepo: string;
   /** Existing GitHub OIDC provider ARN to reuse instead of creating one. */
@@ -86,6 +88,7 @@ export function loadConfig(app: App): SmashConfig {
     hostedZoneId: str(app, 'hostedZoneId'),
     hostedZoneName,
     certificateArn: str(app, 'certificateArn'),
+    additionalDomains: (str(app, 'additionalDomains') ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     githubRepo: str(app, 'githubRepo') ?? 'zheng808/BadmintonSmash',
     githubOidcProviderArn: str(app, 'githubOidcProviderArn'),
     bootstrapQualifier: str(app, 'bootstrapQualifier') ?? 'hnb659fds',
