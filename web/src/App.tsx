@@ -5,6 +5,7 @@ import { queryClient } from '@/api/query-client';
 import { IdentityProvider } from '@/auth/identity';
 import { SessionProvider } from '@/auth/session';
 import { Layout } from '@/components/Layout';
+import { ConfirmProvider } from '@/components/ConfirmDialog';
 import { ToastProvider } from '@/components/Toast';
 import { EventDetailPage } from '@/pages/EventDetail';
 import { EventEditPage, EventNewPage } from '@/pages/EventEdit';
@@ -28,6 +29,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
         <ToastProvider>
+          <ConfirmProvider>
           <BrowserRouter>
             <IdentityProvider>
               <Routes>
@@ -48,6 +50,7 @@ export function App() {
               </Routes>
             </IdentityProvider>
           </BrowserRouter>
+          </ConfirmProvider>
         </ToastProvider>
       </SessionProvider>
     </QueryClientProvider>

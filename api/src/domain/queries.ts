@@ -1,12 +1,13 @@
 import {
   Event, EventPublic, EventSummary, JOIN_REASON_TEXT, Signup, SignupPublic, evaluateJoin, sortRoster, waitlistPosition,
-  type EventDetail, type EventHost, type ListEventsQuery, type Paginated, type PublicEventsQuery,
+  type CannotJoinCode, type EventDetail, type EventHost, type ListEventsQuery, type Paginated, type PublicEventsQuery,
 } from '@badmintonsmash/shared';
 import type { Deps } from '../deps';
 import { notFound } from '../errors';
 import { decodeCursor, encodeCursor } from '../repo/cursor';
 import type { EventRecord } from '../repo/events';
 import type { SignupRecord } from '../repo/signups';
+import { REMOVED_REASON } from './join';
 import { isHost } from './permissions';
 
 export async function getEventDetail(deps: Deps, eventId: string, userId: string): Promise<EventDetail> {
@@ -14,12 +15,27 @@ export async function getEventDetail(deps: Deps, eventId: string, userId: string
   if (!event || (event.status === 'draft' && !isHost(event, userId))) throw notFound('Event');
   const host = isHost(event, userId);
   const roster = await deps.signups.listByEvent(eventId, host);
-  const active = sortRoster(roster);
+  // Hosts also get the players who left late (chargeable at settlement) and anyone who still owes
+  // money after leaving, appended after the active roster; everyone else sees active players only.
+  const chargeable = host
+    ? roster
+        .filter((s) => (s.status === 'cancelled' || s.status === 'removed') && (s.lateCancel || s.amountOwedCents !== undefined))
+        .sort((a, b) => a.seq - b.seq)
+    : [];
+  const active = [...sortRoster(roster), ...chargeable];
   const mine = roster.find((s) => s.userId === userId);
   const activeMine = mine && (mine.status === 'confirmed' || mine.status === 'waitlisted') ? mine : undefined;
   const ev = evaluateJoin(event, deps.now());
-  const canJoin = ev.canJoin && !activeMine;
-  const cannotJoinReason = activeMine ? 'You are already signed up.' : ev.reason ? JOIN_REASON_TEXT[ev.reason] : undefined;
+  const removedMine = mine?.status === 'removed' && !host;
+  const canJoin = ev.canJoin && !activeMine && !removedMine;
+  const cannotJoinCode: CannotJoinCode | undefined = activeMine ? 'already_signed_up' : removedMine ? 'removed' : ev.canJoin ? undefined : (ev.reason ?? 'event_not_open');
+  const cannotJoinReason = activeMine
+    ? 'You are already signed up.'
+    : removedMine
+      ? REMOVED_REASON
+      : ev.reason
+        ? JOIN_REASON_TEXT[ev.reason]
+        : undefined;
 
   // Host card (name + how to pay). One batch read covers the roster and the host.
   const profiles = await deps.users.batchGet(host ? [...active.map((s) => s.userId), event.hostId] : [event.hostId]);
@@ -46,9 +62,11 @@ export async function getEventDetail(deps: Deps, eventId: string, userId: string
     roster: rosterOut,
     me: {
       isHost: host,
-      ...(activeMine ? { signup: Signup.parse(activeMine) } : {}),
+      // The viewer's own row in any status (cancelled/removed included) so the client can explain the button.
+      ...(mine ? { signup: Signup.parse(mine) } : {}),
       ...(position !== undefined ? { position } : {}),
       canJoin,
+      ...(cannotJoinCode ? { cannotJoinCode } : {}),
       ...(cannotJoinReason ? { cannotJoinReason } : {}),
     },
   };

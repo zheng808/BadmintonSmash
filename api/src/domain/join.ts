@@ -22,6 +22,8 @@ export interface JoinOutcome {
   event: EventRecord;
 }
 
+export const REMOVED_REASON = 'The organiser removed you from this session; ask them to add you back';
+
 const MAX_ATTEMPTS = 6;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -46,6 +48,11 @@ export async function joinEvent(deps: Deps, eventId: string, userId: string, opt
     if (existing && (existing.status === 'confirmed' || existing.status === 'waitlisted')) {
       throw conflict('You are already signed up for this event');
     }
+    // Removed by the host: only the host can bring them back (add-by-email uses force).
+    if (existing?.status === 'removed' && !opts.force && userId !== event.hostId) throw conflict(REMOVED_REASON);
+    // The host may (re)join their own session at any time before it is over, window or not, and
+    // is not emailed about it: same treatment as the automatic join at create/publish.
+    if (userId === event.hostId) opts = { ...opts, force: true, silent: true };
     if (opts.force) {
       if (!['open', 'closed', 'draft'].includes(event.status)) throw new AppError('event_not_open', JOIN_REASON_TEXT.event_not_open);
     } else {

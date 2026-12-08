@@ -14,6 +14,8 @@ export const OwedItem = z.object({
   amountOwedCents: Cents,
   paymentStatus: PaymentStatus,
   claimedPaidAt: IsoDateTime.optional(),
+  /** The event's settled per-player share, when settled; lets 账单 show "已付 X · 本次每人 Y" on a mismatch. */
+  settledPerPlayerCents: Cents.optional(),
 });
 export type OwedItem = z.infer<typeof OwedItem>;
 

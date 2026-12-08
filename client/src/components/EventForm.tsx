@@ -15,8 +15,9 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { useCreateEvent, useUpdateEvent } from '@/api/hooks';
+import { useCreateEvent, useEvent, useEvents, useUpdateEvent } from '@/api/hooks';
 import { useEnsureIdentity } from '@/auth/useEnsureIdentity';
+import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Button';
 import { DateTimeField } from '@/components/DateTimeField';
 import { Disclosure } from '@/components/Disclosure';
@@ -29,8 +30,11 @@ import { SegmentedControl } from '@/components/SegmentedControl';
 import { StickyActionBar } from '@/components/StickyActionBar';
 import { SwitchRow } from '@/components/SwitchRow';
 import { TextField } from '@/components/TextField';
+import { TimeZonePicker } from '@/components/TimeZonePicker';
 import { VenuePicker, type VenueValue } from '@/components/VenuePicker';
 import { StickyBarHeight, Spacing } from '@/constants/theme';
+import { useDialog } from '@/components/Dialog';
+import { IconButton } from '@/components/IconButton';
 import { useT } from '@/i18n';
 import { addHoursIso, nextRoundHour } from '@/lib/datetime';
 import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
@@ -57,6 +61,8 @@ interface FormState {
   estimateCents?: number;
   hostIsPlaying: boolean;
   draft: boolean;
+  repeatWeekly: boolean;
+  repeatCount: number;
 }
 
 function defaults(me: Profile | undefined): FormState {
@@ -72,14 +78,31 @@ function defaults(me: Profile | undefined): FormState {
     courts: '',
     level: '',
     shuttleBrand: '',
-    visibility: 'link',
+    visibility: 'public',
     useWindow: false,
     cancelDeadlineHours: '',
     feeMode: 'settle_after',
     currency: me?.eventDefaults?.currency ?? 'CAD',
     hostIsPlaying: true,
     draft: false,
+    repeatWeekly: false,
+    repeatCount: 4,
   };
+}
+
+const WEEK_MS = 7 * 24 * 3_600_000;
+
+/** Same weekday and wall time, first occurrence after now. */
+function shiftToUpcomingWeek(startsAt: string, endsAt: string): { startsAt: string; endsAt: string } {
+  const duration = Date.parse(endsAt) - Date.parse(startsAt);
+  let start = Date.parse(startsAt);
+  const now = Date.now();
+  while (start <= now) start += WEEK_MS;
+  return { startsAt: new Date(start).toISOString(), endsAt: new Date(start + duration).toISOString() };
+}
+
+function plusWeeks(iso: string, weeks: number): string {
+  return new Date(Date.parse(iso) + weeks * WEEK_MS).toISOString();
 }
 
 function fromEvent(e: Event, keepDates: boolean): FormState {
@@ -105,6 +128,8 @@ function fromEvent(e: Event, keepDates: boolean): FormState {
     estimateCents: e.fee.estimateCents,
     hostIsPlaying: true,
     draft: e.status === 'draft',
+    repeatWeekly: false,
+    repeatCount: 4,
   };
 }
 
@@ -126,8 +151,20 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
   const create = useCreateEvent();
   const update = useUpdateEvent(initial?.eventId ?? '');
   const ensure = useEnsureIdentity();
+  const dialog = useDialog();
   const [ensuring, setEnsuring] = useState(false);
-  const busy = create.isPending || update.isPending || ensuring;
+  const [progress, setProgress] = useState<{ done: number; total: number } | undefined>();
+  const hosting = useEvents('hosting');
+  const lastHosted = mode === 'create' && !initial ? [...(hosting.data?.items ?? [])].sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt))[0] : undefined;
+  const [lastHostedFull, setLastHostedFull] = useState<Event | undefined>();
+  const copyLast = () => {
+    if (!lastHostedFull) return;
+    const next = fromEvent(lastHostedFull, false);
+    const dates = shiftToUpcomingWeek(lastHostedFull.startsAt, lastHostedFull.endsAt);
+    setS({ ...next, ...dates, useWindow: false, signupOpensAt: undefined, signupClosesAt: undefined });
+    setErrors({});
+  };
+  const busy = create.isPending || update.isPending || ensuring || !!progress;
   const error = create.error ?? update.error;
 
   // Late-arriving defaults (profile) or duplicate source.
@@ -186,13 +223,21 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
     };
   };
 
+  /** Shared-schema refinements carry English messages; translate the sign-up window ones. */
+  const localiseIssues = (fieldErrors: Record<string, string>): Record<string, string> => {
+    const closes = fieldErrors.signupClosesAt;
+    if (!closes) return fieldErrors;
+    const msg = /before startsAt/.test(closes) ? t.form.windowBeforeStart : /after signupOpensAt/.test(closes) ? t.form.windowOrder : closes;
+    return { ...fieldErrors, signupClosesAt: msg, ...(!s.useWindow ? {} : {}) };
+  };
+
   const submit = async () => {
     const candidate = buildCandidate();
     if (!candidate) return;
     if (mode === 'create') {
       const parsed = CreateEventInput.safeParse(candidate);
       if (!parsed.success) {
-        setErrors(issuesToFieldErrors(parsed.error.issues));
+        setErrors(localiseIssues(issuesToFieldErrors(parsed.error.issues)));
         return;
       }
       setErrors({});
@@ -200,8 +245,29 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
       setEnsuring(true);
       const ok = await ensure().finally(() => setEnsuring(false));
       if (!ok) return;
+      const total = s.repeatWeekly ? s.repeatCount : 1;
+      let firstId: string | undefined;
+      try {
+        for (let i = 0; i < total; i++) {
+          setProgress({ done: i, total });
+          const body = i === 0 ? parsed.data : {
+            ...parsed.data,
+            startsAt: plusWeeks(parsed.data.startsAt, i),
+            endsAt: plusWeeks(parsed.data.endsAt, i),
+            signupOpensAt: parsed.data.signupOpensAt ? plusWeeks(parsed.data.signupOpensAt, i) : undefined,
+            signupClosesAt: parsed.data.signupClosesAt ? plusWeeks(parsed.data.signupClosesAt, i) : undefined,
+          };
+          const d = await create.mutateAsync(body);
+          firstId = firstId ?? d.event.eventId;
+        }
+        if (total > 1) dialog.toast(t.form.createdN(total));
+      } catch {
+        // create.error is shown by the banner; whatever was created stays.
+      } finally {
+        setProgress(undefined);
+      }
       // Land on the share kit: the link and the 接龙 text are what the host needs next.
-      create.mutate(parsed.data, { onSuccess: (d) => router.replace({ pathname: '/e/[id]/share', params: { id: d.event.eventId } }) });
+      if (firstId) router.replace({ pathname: '/e/[id]/share', params: { id: firstId } });
       return;
     }
     if (!initial) return;
@@ -236,7 +302,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
     }
     const parsed = UpdateEventInput.safeParse(patch);
     if (!parsed.success) {
-      setErrors(issuesToFieldErrors(parsed.error.issues));
+      setErrors(localiseIssues(issuesToFieldErrors(parsed.error.issues)));
       return;
     }
     setErrors({});
@@ -248,6 +314,8 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
   };
 
   const fieldError = (key: string) => errors[key] ?? (errors.fee && key === 'fee' ? errors.fee : undefined);
+  const ADVANCED_FIELDS = ['signupOpensAt', 'signupClosesAt', 'cancelDeadlineHours', 'level', 'shuttleBrand'];
+  const advancedHasError = ADVANCED_FIELDS.some((k) => errors[k] !== undefined);
 
   const levelOptions = [{ value: '' as SkillLevel | '', label: t.level.notSet }, ...LEVEL_OPTIONS.map((l) => ({ value: l as SkillLevel | '', label: t.level[l] }))];
 
@@ -255,6 +323,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
     <View style={styles.root}>
       <Screen bottomInset={StickyBarHeight}>
         {error ? <ErrorBanner message={errorMessage(error)} /> : null}
+        {lastHosted ? <CopyLastButton summaryId={lastHosted.eventId} title={lastHosted.title} onLoaded={setLastHostedFull} onPress={copyLast} /> : null}
 
         <FormSection title={t.form.sections.basics}>
           <TextField label={t.form.title} value={s.title} onChangeText={(v) => set('title', v)} error={fieldError('title')} maxLength={80} />
@@ -265,7 +334,21 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
         <FormSection title={t.form.sections.when}>
           <DateTimeField label={t.form.startsAt} value={s.startsAt} timezone={s.timezone} onChange={(v) => set('startsAt', v)} error={fieldError('startsAt')} />
           <DateTimeField label={t.form.endsAt} value={s.endsAt} timezone={s.timezone} onChange={(v) => set('endsAt', v)} error={fieldError('endsAt')} />
-          <TextField label={t.form.timezone} value={s.timezone} onChangeText={(v) => set('timezone', v)} autoCapitalize="none" error={fieldError('timezone')} />
+          <TimeZonePicker label={t.form.timezone} value={s.timezone} onChange={(v) => set('timezone', v)} error={fieldError('timezone')} />
+          {mode === 'create' ? (
+            <>
+              <SwitchRow label={t.form.repeatWeekly} value={s.repeatWeekly} onChange={(v) => set('repeatWeekly', v)} />
+              {s.repeatWeekly ? (
+                <View style={styles.stepper}>
+                  <IconButton name="remove-circle-outline" accessibilityLabel="-" tonal onPress={() => set('repeatCount', Math.max(2, s.repeatCount - 1))} disabled={s.repeatCount <= 2} />
+                  <AppText variant="bodyStrong" tabular style={styles.stepperValue}>
+                    {t.form.repeatCount(s.repeatCount)}
+                  </AppText>
+                  <IconButton name="add-circle-outline" accessibilityLabel="+" tonal onPress={() => set('repeatCount', Math.min(12, s.repeatCount + 1))} disabled={s.repeatCount >= 12} />
+                </View>
+              ) : null}
+            </>
+          ) : null}
         </FormSection>
 
         <FormSection title={t.form.sections.capacityFee}>
@@ -277,6 +360,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
               <TextField label={t.form.courts} value={s.courts} onChangeText={(v) => set('courts', v)} keyboardType="number-pad" error={fieldError('courts')} optional={t.common.optional} />
             </View>
           </View>
+          <SwitchRow label={t.form.showInExplore} helper={t.form.showInExploreHint} value={s.visibility === 'public'} onChange={(v) => set('visibility', v ? 'public' : 'link')} />
           <SegmentedControl
             label={t.form.fee}
             options={[
@@ -301,7 +385,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
           {mode === 'create' ? <SwitchRow label={t.form.hostIsPlaying} value={s.hostIsPlaying} onChange={(v) => set('hostIsPlaying', v)} /> : null}
         </FormSection>
 
-        <Disclosure title={t.form.sections.advanced} hint={t.form.advancedHint}>
+        <Disclosure title={t.form.sections.advanced} hint={t.form.advancedHint} forceOpen={advancedHasError}>
           <SwitchRow label={t.form.useWindow} value={s.useWindow} onChange={(v) => set('useWindow', v)} />
           {s.useWindow ? (
             <>
@@ -319,20 +403,11 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
           />
           <SegmentedControl label={t.level.eventLevel} options={levelOptions} value={s.level} onChange={(v) => set('level', v)} />
           <TextField label={t.level.shuttleBrand} value={s.shuttleBrand} onChangeText={(v) => set('shuttleBrand', v)} placeholder="Yonex AS-50" maxLength={60} error={fieldError('shuttleBrand')} optional={t.common.optional} />
-          <SegmentedControl
-            label={t.form.visibility}
-            options={[
-              { value: 'link', label: t.form.visibilityLink },
-              { value: 'public', label: t.form.visibilityPublic },
-            ]}
-            value={s.visibility}
-            onChange={(v) => set('visibility', v)}
-          />
           {mode === 'create' ? <SwitchRow label={t.form.draft} value={s.draft} onChange={(v) => set('draft', v)} /> : null}
         </Disclosure>
       </Screen>
       <StickyActionBar>
-        <Button title={mode === 'create' ? t.form.create : t.form.saveChanges} onPress={() => void submit()} loading={busy} fullWidth />
+        <Button title={progress ? t.form.creatingProgress(progress.done + 1, progress.total) : mode === 'create' ? (s.repeatWeekly ? `${t.form.create} · ${t.form.repeatCount(s.repeatCount)}` : t.form.create) : t.form.saveChanges} onPress={() => void submit()} loading={busy} fullWidth />
       </StickyActionBar>
     </View>
   );
@@ -340,7 +415,19 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: Spacing.x3 },
+  stepperValue: { minWidth: 72, textAlign: 'center' },
   row2: { flexDirection: 'row', gap: Spacing.x3, alignItems: 'flex-start' },
   flex: { flex: 1 },
   currency: { width: 150 },
 });
+
+/** "复制上一局": loads the host's most recent session (summary → full event) and prefills the form, shifted to next week. */
+function CopyLastButton({ summaryId, title, onLoaded, onPress }: { summaryId: string; title: string; onLoaded: (e: Event) => void; onPress: () => void }) {
+  const t = useT();
+  const q = useEvent(summaryId);
+  useEffect(() => {
+    if (q.data?.event) onLoaded(q.data.event);
+  }, [q.data?.event, onLoaded]);
+  return <Button title={`${t.form.copyLast} · ${title}`} variant="tonal" icon="duplicate-outline" onPress={onPress} disabled={!q.data} loading={q.isLoading} />;
+}

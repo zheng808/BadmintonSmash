@@ -131,7 +131,7 @@ One table `smash-<env>` with on-demand capacity, point-in-time recovery, AWS-own
 | PK / SK | `EVENT#<eventId>` / `META` |
 | GSI1PK / GSI1SK | `HOST#<hostId>` / `<startsAt>#<eventId>` |
 | GSI2PK / GSI2SK | `STATUS#<status>` / `<visibility>#<startsAt>#<eventId>` |
-| Fields | `eventId` (12-char URL-safe id), `hostId`, `hostDisplayName`, `title`, `description`, `venue` {name, address?, mapUrl?}, `startsAt`, `endsAt`, `timezone`, `capacity`, `courts?`, `visibility` (`link`/`public`), `status` (`draft`/`open`/`closed`/`completed`/`cancelled`), `signupOpensAt?`, `signupClosesAt?`, `cancelDeadlineHours?`, `fee` {mode: `fixed`/`settle_after`, currency, fixedAmountCents?, estimateCents?}, `settlement?` (section 7), `confirmedCount`, `waitlistCount`, `signupSeq`, `version`, `createdAt`, `updatedAt` |
+| Fields | `eventId` (12-char URL-safe id), `hostId`, `hostDisplayName`, `title`, `description`, `venue` {name, address?, mapUrl?}, `startsAt`, `endsAt`, `timezone`, `capacity`, `courts?`, `visibility` (`public` default / `link`), `status` (`draft`/`open`/`closed`/`completed`/`cancelled`), `signupOpensAt?`, `signupClosesAt?`, `cancelDeadlineHours?`, `fee` {mode: `fixed`/`settle_after`, currency, fixedAmountCents?, estimateCents?}, `settlement?` (section 7), `confirmedCount`, `waitlistCount`, `signupSeq`, `version`, `createdAt`, `updatedAt` |
 
 **Signup**
 

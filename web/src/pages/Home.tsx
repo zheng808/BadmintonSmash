@@ -22,6 +22,7 @@ export function HomePage() {
   const q = useEvents(scope);
   const pub = usePublicEvents('');
   const empty = { upcoming: t.home.emptyUpcoming, hosting: t.home.emptyHosting, past: t.home.emptyPast }[scope];
+  const items = (q.data?.items ?? []).filter((e) => scope === 'past' || e.status !== 'cancelled');
 
   const startCreate = async () => {
     if (await ensure()) navigate('/events/new');
@@ -72,7 +73,7 @@ export function HomePage() {
         </>
       ) : null}
       {q.error ? <Banner tone="error">{errorMessage(q.error)}</Banner> : null}
-      {q.data ? (q.data.items.length === 0 ? <Empty icon={<IconUsers />}>{empty}</Empty> : q.data.items.map((e) => <EventCard key={e.eventId} e={e} />)) : null}
+      {q.data ? (items.length === 0 ? <Empty icon={<IconUsers />}>{empty}</Empty> : items.map((e) => <EventCard key={e.eventId} e={e} />)) : null}
       {fab}
     </>
   );

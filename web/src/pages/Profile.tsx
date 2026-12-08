@@ -7,6 +7,7 @@ import { startAsGuest } from '@/auth/guest';
 import { useSession } from '@/auth/session';
 import { Avatar } from '@/components/Avatar';
 import { AttachEmail } from '@/components/AttachEmail';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { IconChevronDown } from '@/components/Icons';
 import { useToast } from '@/components/Toast';
 import { Banner, Button, Card, Check, Field, Spinner } from '@/components/ui';
@@ -34,6 +35,7 @@ export function ProfilePage() {
   const t = useT();
   const locale = useLocale();
   const toast = useToast();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const { session, signOut, refresh } = useSession();
   const me = useMe();
@@ -131,8 +133,9 @@ export function ProfilePage() {
     if (me.data) update.mutate({ displayName: me.data.displayName, locale: profileLocale(next) });
   };
 
-  const remove = () => {
-    if (!window.confirm(t.auth.deleteConfirm)) return;
+  const remove = async () => {
+    const r = await confirm({ title: t.auth.deleteAccount, body: t.auth.deleteConfirm, confirmLabel: t.auth.deleteAccount, danger: true });
+    if (!r.ok) return;
     del.mutate(undefined, {
       onSuccess: () => {
         void signOut().then(() => navigate('/sign-in', { replace: true }));
@@ -144,10 +147,14 @@ export function ProfilePage() {
   const hasHandles = HANDLE_KEYS.some((k) => s.handles[k].trim().length > 0);
   const hostsSomething = (hosting.data?.items.length ?? 0) > 0;
   const showPayment = paymentRevealed || hasHandles || hostsSomething;
-  const onSignOut = () => {
-    // A guest who signs out loses the browser secret, i.e. the account. Say so first.
-    if (isGuest && !window.confirm(t.guest.signOutWarning)) return;
-    void signOut().then(() => navigate('/sign-in', { replace: true }));
+  // Sign out (or "switch identity"): a guest loses the browser secret, i.e. the account, so say so first; then the signed-out Home, where a new nickname starts a new person.
+  const onSignOut = async () => {
+    if (isGuest) {
+      const r = await confirm({ title: t.auth.signOut, body: t.guest.signOutWarning, confirmLabel: t.auth.signOut, danger: true });
+      if (!r.ok) return;
+    }
+    await signOut();
+    navigate('/', { replace: true });
   };
 
   return (
@@ -215,10 +222,16 @@ export function ProfilePage() {
       <Button type="submit" block loading={update.isPending}>
         {t.common.save}
       </Button>
-      <Button variant="secondary" block onClick={onSignOut}>
+      <Button variant="secondary" block onClick={() => void onSignOut()}>
         {t.auth.signOut}
       </Button>
-      <Button variant="danger" block loading={del.isPending} onClick={remove}>
+      <Button variant="ghost" block onClick={() => void onSignOut()}>
+        {t.profile.switchIdentity}
+      </Button>
+      <div className="caption muted" style={{ textAlign: 'center' }}>
+        {t.profile.switchIdentityHint}
+      </div>
+      <Button variant="danger" block loading={del.isPending} onClick={() => void remove()}>
         {t.auth.deleteAccount}
       </Button>
       {del.error ? <Banner tone="error">{errorMessage(del.error)}</Banner> : null}

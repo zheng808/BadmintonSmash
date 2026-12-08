@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 
 import { useEvent, useFinalize, useHostUpdateSignup, useSettlement } from '@/api/hooks';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { hostShareStatus } from '@/components/PaymentCard';
 import { StickyBar } from '@/components/StickyBar';
 import { useToast } from '@/components/Toast';
@@ -15,36 +16,52 @@ function isFull(s: Signup | SignupPublic): s is Signup {
   return 'partySize' in s;
 }
 
+type Mode = 'perPerson' | 'total';
+
 /**
- * Settlement = one total for the session, split evenly among the paying players. The API still
- * stores a court/shuttle/other breakdown, so the total goes in as the court cost with zero shuttles.
- * The host pays a share like any attendee unless they waive their own row ("not paying a share").
+ * Settlement, kept simple: the host types what each player pays (default) or a total to split evenly.
+ * Per-person goes to the API as perPlayerOverrideCents with zero cost fields (the API records
+ * total = N × share, surplus 0); total mode is the plain even split with courtCostCents = total. The host pays a share like any attendee unless they waive their own row.
  */
 export function SettlePage() {
   const t = useT();
   const locale = useLocale();
   const toast = useToast();
+  const confirm = useConfirm();
   const { id = '' } = useParams();
   const q = useEvent(id);
   const isHost = q.data?.kind === 'detail' && q.data.detail.me.isHost;
   const existing = useSettlement(id, isHost);
   const finalize = useFinalize(id);
   const hostUpdate = useHostUpdateSignup(id);
-  const [total, setTotal] = useState('');
+  const [mode, setMode] = useState<Mode>('perPerson');
+  const [amount, setAmount] = useState(''); // per-person or total, depending on mode
   const [payers, setPayers] = useState<'attended' | 'confirmed'>('attended');
   const [includeLate, setIncludeLate] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [seeded, setSeeded] = useState(false);
 
   const settlement = existing.data ?? undefined;
-  if (settlement && !seeded) {
-    setSeeded(true);
-    setTotal(centsToInput(settlement.totalCents));
-    setPayers(settlement.payers);
-    setIncludeLate(settlement.includeLateCancels);
-  }
-
   const detail = q.data?.kind === 'detail' ? q.data.detail : undefined;
+  // A fixed-fee session was priced per player when it was created: start from that amount.
+  const fixedCents = detail?.event.fee.mode === 'fixed' ? detail.event.fee.fixedAmountCents : undefined;
+  if (!seeded && detail && !(isHost && existing.isPending)) {
+    setSeeded(true);
+    if (settlement) {
+      if (settlement.perPlayerOverrideCents !== undefined) {
+        setMode('perPerson');
+        setAmount(centsToInput(settlement.perPlayerOverrideCents));
+      } else {
+        setMode('total');
+        setAmount(centsToInput(settlement.totalCents));
+      }
+      setPayers(settlement.payers);
+      setIncludeLate(settlement.includeLateCancels);
+    } else if (fixedCents !== undefined) {
+      setMode('perPerson');
+      setAmount(centsToInput(fixedCents));
+    }
+  }
   const roster = useMemo(() => (detail ? detail.roster.filter(isFull) : []), [detail]);
   // The host-share switch shows the requested state until the refetched roster agrees, so it flips on tap, not after the round-trip.
   const [hostWaivedOverride, setHostWaivedOverride] = useState<boolean | undefined>(undefined);
@@ -58,25 +75,39 @@ export function SettlePage() {
   if (!detail || !detail.me.isHost) return <Navigate to={`/e/${id}`} replace />;
   const { event } = detail;
   const currency = event.fee.currency;
+  const money = (cents: number) => formatCents(cents, currency, locale);
   const started = Date.parse(event.startsAt) <= Date.now();
   const lateCancels = roster.filter((s) => s.status === 'cancelled' && s.lateCancel);
   const hostRow = roster.find((s) => s.userId === event.hostId && s.status === 'confirmed');
   const serverHostWaived = hostRow?.paymentStatus === 'waived';
   const hostWaived = hostWaivedOverride ?? serverHostWaived;
-  const totalCents = parseMoney(total || '0');
+
+  // Same payer rule as the API: confirmed (or attended) players plus the late cancels the host includes, minus a waived host.
+  const payerIds = selectPayers(roster, payers, includeLate).filter((uid) => !(hostWaived && uid === event.hostId));
+  const n = new Set(payerIds).size;
+  const cents = parseMoney(amount || '0');
+  const costCents = cents === undefined ? undefined : mode === 'perPerson' ? 0 : cents;
+  const computed =
+    cents !== undefined && costCents !== undefined
+      ? computeSettlement({ courtCostCents: costCents, shuttleCount: 0, shuttleUnitCostCents: 0, otherCostCents: 0, payerIds, perPlayerOverrideCents: mode === 'perPerson' ? cents : undefined })
+      : undefined;
+  // Shown figures: per-person mode is N × share by definition; total mode comes from the shared calculator.
+  const preview = computed && cents !== undefined ? (mode === 'perPerson' ? { ...computed, totalCents: cents * n, perPlayerCents: cents, surplusCents: 0 } : computed) : undefined;
+  const valid = cents !== undefined && cents > 0 && n > 0;
 
   const build = () => {
-    if (totalCents === undefined) {
-      setErrors({ total: t.form.invalidMoney });
+    if (cents === undefined || costCents === undefined) {
+      setErrors({ amount: t.form.invalidMoney });
       return undefined;
     }
     const parsed = SettlementInput.safeParse({
-      courtCostCents: totalCents,
+      courtCostCents: costCents,
       shuttleCount: 0,
       shuttleUnitCostCents: 0,
       otherCostCents: 0,
       payers,
       includeLateCancels: includeLate,
+      ...(mode === 'perPerson' ? { perPlayerOverrideCents: cents } : {}),
     });
     if (!parsed.success) {
       setErrors(issuesToFieldErrors(parsed.error.issues));
@@ -86,9 +117,13 @@ export function SettlePage() {
     return parsed.data;
   };
 
-  // Live preview with the shared calculator and the API's payer rule (the API recomputes authoritatively on finalise).
-  const payerIds = selectPayers(roster, payers, includeLate).filter((uid) => !(hostWaived && uid === event.hostId));
-  const preview = totalCents !== undefined ? computeSettlement({ courtCostCents: totalCents, shuttleCount: 0, shuttleUnitCostCents: 0, otherCostCents: 0, payerIds }) : undefined;
+  // Switching keeps the number meaningful: per-person × N becomes the total, a total becomes the even share.
+  const switchMode = () => {
+    const next: Mode = mode === 'perPerson' ? 'total' : 'perPerson';
+    if (cents !== undefined && cents > 0 && n > 0) setAmount(centsToInput(next === 'total' ? cents * n : Math.ceil(cents / n)));
+    setErrors({});
+    setMode(next);
+  };
 
   const setHostShare = (pays: boolean) => {
     if (!hostRow) return;
@@ -96,12 +131,19 @@ export function SettlePage() {
     hostUpdate.mutate({ userId: hostRow.userId, input: { paymentStatus: pays ? hostShareStatus(event, hostRow) : 'waived' } }, { onError: () => setHostWaivedOverride(undefined) });
   };
 
-  const run = () => {
+  const run = async () => {
     const data = build();
     if (!data) return;
-    if (!window.confirm(t.settle.finalizeConfirm)) return;
+    const r = await confirm({ title: t.settle.finalize, body: t.settle.finalizeConfirm, confirmLabel: t.common.confirm });
+    if (!r.ok) return;
     finalize.mutate(data, { onSuccess: () => toast(t.common.done) });
   };
+
+  const liveLine = preview
+    ? mode === 'perPerson'
+      ? t.settle.perPersonLine(n, money(preview.totalCents))
+      : `${t.settle.perPlayer} ${money(preview.perPlayerCents)}`
+    : '';
 
   return (
     <div className="stack">
@@ -115,7 +157,7 @@ export function SettlePage() {
           <div className="list">
             <div className="item">
               <span className="grow">{t.settle.total}</span>
-              <strong className="num">{formatCents(preview.totalCents, currency, locale)}</strong>
+              <strong className="num">{money(preview.totalCents)}</strong>
             </div>
             <div className="item">
               <span className="grow">{t.settle.payerCount}</span>
@@ -123,12 +165,12 @@ export function SettlePage() {
             </div>
             <div className="item">
               <span className="grow">{t.settle.perPlayer}</span>
-              <strong className="num">{formatCents(preview.perPlayerCents, currency, locale)}</strong>
+              <strong className="num">{money(preview.perPlayerCents)}</strong>
             </div>
-            {preview.surplusCents !== 0 ? (
+            {mode === 'total' && preview.surplusCents !== 0 ? (
               <div className="item">
                 <span className="grow">{t.settle.surplus}</span>
-                <span className="num">{formatCents(preview.surplusCents, currency, locale)}</span>
+                <span className="num">{money(preview.surplusCents)}</span>
               </div>
             ) : null}
           </div>
@@ -154,9 +196,18 @@ export function SettlePage() {
         </Banner>
       ) : null}
       <Card>
-        <Field label={t.settle.totalInput} hint={t.settle.totalHint} error={errors.total ?? errors.courtCostCents}>
-          <input className="input" inputMode="decimal" placeholder="96.00" value={total} autoFocus onChange={(e) => setTotal(e.target.value)} />
+        <Field
+          label={mode === 'perPerson' ? t.settle.perPerson : t.settle.totalInput}
+          hint={mode === 'total' ? t.settle.totalHint : fixedCents !== undefined && !settlement ? t.settle.fixedCaption : undefined}
+          error={errors.amount ?? errors.perPlayerOverrideCents ?? errors.courtCostCents}>
+          <input className="input" inputMode="decimal" placeholder={mode === 'perPerson' ? '20.00' : '96.00'} value={amount} autoFocus onChange={(e) => setAmount(e.target.value)} />
         </Field>
+        <div className="row between">
+          <span className="small muted num">{liveLine}</span>
+          <button type="button" className="btn ghost sm" onClick={switchMode}>
+            {mode === 'perPerson' ? t.settle.switchToTotal : t.settle.switchToPerPerson}
+          </button>
+        </div>
         <Segmented
           label={t.settle.payers}
           value={payers}
@@ -181,9 +232,9 @@ export function SettlePage() {
         ) : null}
       </Card>
       <StickyBar
-        title={preview && totalCents ? `${t.settle.perPlayer} ${formatCents(preview.perPlayerCents, currency, locale)}` : t.settle.preview}
-        helper={preview && totalCents ? `${t.settle.total} ${formatCents(preview.totalCents, currency, locale)} · ${t.settle.payerCount} ${preview.payerCount}` : undefined}>
-        <Button large loading={finalize.isPending} disabled={!started || !preview || preview.payerCount === 0 || !totalCents} onClick={run}>
+        title={preview && valid ? `${t.settle.perPlayer} ${money(preview.perPlayerCents)}` : t.settle.preview}
+        helper={preview && valid ? (mode === 'perPerson' ? t.settle.perPersonLine(n, money(preview.totalCents)) : `${t.settle.total} ${money(preview.totalCents)} · ${t.settle.payerCount} ${preview.payerCount}`) : undefined}>
+        <Button large loading={finalize.isPending} disabled={!started || !valid} onClick={() => void run()}>
           {t.settle.finalize}
         </Button>
       </StickyBar>

@@ -23,6 +23,7 @@ export async function getMoney(deps: Deps, userId: string): Promise<MoneySummary
       amountOwedCents: s.amountOwedCents ?? 0,
       paymentStatus: s.paymentStatus ?? 'unpaid',
       ...(s.claimedPaidAt ? { claimedPaidAt: s.claimedPaidAt } : {}),
+      ...(e.settledPerPlayerCents !== undefined ? { settledPerPlayerCents: e.settledPerPlayerCents } : {}),
     });
   }
   owed.sort((a, b) => (a.startsAt < b.startsAt ? 1 : -1));

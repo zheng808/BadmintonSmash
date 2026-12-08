@@ -16,10 +16,14 @@ export interface ComputeSettlementInput {
  * Per-user overrides replace the share for those users. surplusCents = sum(amounts) - total.
  */
 export function computeSettlement(input: ComputeSettlementInput): SettlementResult {
-  const totalCents =
+  const enteredCents =
     input.courtCostCents + input.shuttleCount * input.shuttleUnitCostCents + (input.otherCostCents ?? 0);
   const payerIds = Array.from(new Set(input.payerIds));
   const payerCount = payerIds.length;
+  // Per-person entry: the host typed an amount per player and no costs; record the total as N × per player
+  // so the settlement stays meaningful (and surplus is 0) instead of a zero total with a large surplus.
+  const perPersonMode = enteredCents === 0 && input.perPlayerOverrideCents !== undefined;
+  const totalCents = perPersonMode ? input.perPlayerOverrideCents! * payerCount : enteredCents;
   if (payerCount === 0) {
     return { totalCents, payerCount: 0, perPlayerCents: 0, surplusCents: 0, amounts: {} };
   }

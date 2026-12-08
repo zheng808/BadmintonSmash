@@ -15,7 +15,8 @@ const valid = {
 describe('CreateEventInput', () => {
   it('applies defaults', () => {
     const r = CreateEventInput.parse(valid);
-    expect(r.visibility).toBe('link');
+    expect(r.visibility).toBe('public');
+    expect(CreateEventInput.parse({ ...valid, visibility: 'link' }).visibility).toBe('link');
     expect(r.hostIsPlaying).toBe(true);
     expect(r.draft).toBe(false);
   });
@@ -95,5 +96,13 @@ describe('payment visibility contract', () => {
     expect(keys).toContain('paymentStatus');
     expect(keys).not.toContain('amountOwedCents');
     expect(keys).not.toContain('claimedPaidAt');
+  });
+});
+
+describe('sign-up window vs start', () => {
+  it('rejects a window that closes after the start or opens after it', () => {
+    expect(CreateEventInput.safeParse({ ...valid, signupClosesAt: '2026-12-04T04:00:00Z' }).success).toBe(false);
+    expect(CreateEventInput.safeParse({ ...valid, signupOpensAt: '2026-12-04T03:30:00Z', signupClosesAt: '2026-12-04T03:45:00Z' }).success).toBe(false);
+    expect(CreateEventInput.safeParse({ ...valid, signupOpensAt: '2026-12-01T00:00:00Z', signupClosesAt: '2026-12-04T02:00:00Z' }).success).toBe(true);
   });
 });

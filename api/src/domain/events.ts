@@ -92,6 +92,17 @@ export async function updateEvent(deps: Deps, eventId: string, userId: string, i
   if (Date.parse(merged.endsAt) <= Date.parse(merged.startsAt)) {
     throw new AppError('validation_error', 'endsAt must be after startsAt', [{ path: ['endsAt'] }]);
   }
+  // The sign-up window must still sit before the (possibly changed) start once merged with stored values.
+  const start = Date.parse(merged.startsAt);
+  if (merged.signupOpensAt && Date.parse(merged.signupOpensAt) >= start) {
+    throw new AppError('validation_error', 'the sign-up window must open and close before startsAt', [{ path: ['signupOpensAt'] }]);
+  }
+  if (merged.signupClosesAt && Date.parse(merged.signupClosesAt) > start) {
+    throw new AppError('validation_error', 'the sign-up window must open and close before startsAt', [{ path: ['signupClosesAt'] }]);
+  }
+  if (merged.signupOpensAt && merged.signupClosesAt && Date.parse(merged.signupClosesAt) <= Date.parse(merged.signupOpensAt)) {
+    throw new AppError('validation_error', 'signupClosesAt must be after signupOpensAt', [{ path: ['signupClosesAt'] }]);
+  }
   if (changes.capacity !== undefined && changes.capacity < event.confirmedCount) {
     throw conflict(`Capacity cannot be below the ${event.confirmedCount} confirmed players`);
   }
@@ -114,8 +125,21 @@ export async function updateEvent(deps: Deps, eventId: string, userId: string, i
   }
   const feeChanged = updated.fee.mode !== event.fee.mode || updated.fee.fixedAmountCents !== event.fee.fixedAmountCents;
   if (feeChanged && !updated.settlement) {
+    const modeChanged = updated.fee.mode !== event.fee.mode;
     for (const s of roster) {
-      if (s.status !== 'confirmed' || s.paymentStatus === 'paid' || s.paymentStatus === 'waived') continue;
+      if (s.status !== 'confirmed') continue;
+      const hostSelf = s.userId === event.hostId;
+      if (modeChanged && hostSelf && s.paymentStatus !== 'waived') {
+        // The host's own row follows the fee mode the way join/promote set it: auto-settled for a fixed
+        // fee, nothing owed before an AA split. (On a fixed-to-fixed price change it is treated like any row.)
+        const set =
+          updated.fee.mode === 'fixed'
+            ? { amountOwedCents: updated.fee.fixedAmountCents ?? 0, paymentStatus: 'paid', paidAt: nowIso, claimedPaidAt: undefined, updatedAt: nowIso }
+            : { amountOwedCents: undefined, paymentStatus: undefined, claimedPaidAt: undefined, paidAt: undefined, updatedAt: nowIso };
+        await deps.signups.update(eventId, s.userId, { set });
+        continue;
+      }
+      if (s.paymentStatus === 'paid' || s.paymentStatus === 'waived') continue;
       const set =
         updated.fee.mode === 'fixed'
           ? { amountOwedCents: updated.fee.fixedAmountCents ?? 0, paymentStatus: 'unpaid', updatedAt: nowIso }
@@ -160,13 +184,23 @@ export async function reopenEvent(deps: Deps, eventId: string, userId: string): 
 }
 
 export async function completeEvent(deps: Deps, eventId: string, userId: string): Promise<EventRecord> {
-  return transition(deps, await loadHosted(deps, eventId, userId), ['open', 'closed'], 'completed');
+  const event = await loadHosted(deps, eventId, userId);
+  if (deps.now().getTime() < Date.parse(event.startsAt)) throw conflict('Session has not started yet');
+  return transition(deps, event, ['open', 'closed'], 'completed');
 }
 
 export async function cancelEvent(deps: Deps, eventId: string, userId: string, reason?: string): Promise<EventRecord> {
   const event = await loadHosted(deps, eventId, userId);
   const updated = await transition(deps, event, ['draft', 'open', 'closed'], 'cancelled', reason ? { cancelReason: reason } : {});
   const roster = await deps.signups.listByEvent(eventId, true);
+  // Nobody owes anything for a session that did not happen: drop unpaid shares (fixed fee set at join,
+  // or a late-cancel charge). Rows already marked paid are kept as the host's refund list.
+  const nowIso = deps.now().toISOString();
+  for (const s of roster) {
+    if (s.amountOwedCents === undefined && !s.paymentStatus && !s.claimedPaidAt) continue;
+    if (s.paymentStatus === 'paid') continue;
+    await deps.signups.update(eventId, s.userId, { set: { amountOwedCents: undefined, paymentStatus: undefined, claimedPaidAt: undefined, updatedAt: nowIso } });
+  }
   const userIds = activeUserIds(roster, userId);
   if (userIds.length) {
     await deps.publisher.publish(
@@ -186,7 +220,11 @@ export async function duplicateEvent(deps: Deps, eventId: string, userId: string
   if (Date.parse(startsAt) <= now.getTime()) throw new AppError('validation_error', 'startsAt must be in the future', [{ path: ['startsAt'] }]);
   const nowIso = now.toISOString();
   const newId = newEventId();
-  const { settlement: _settlement, cancelReason: _cancelReason, signupOpensAt: _o, signupClosesAt: _c, ...rest } = source;
+  // Everything about the old session's money and lifecycle stays behind: the copy is a fresh, unsettled event.
+  const {
+    settlement: _settlement, settledPerPlayerCents: _spp, settledAt: _sa, cancelReason: _cancelReason,
+    signupOpensAt: _o, signupClosesAt: _c, ...rest
+  } = source;
   const record: EventRecord = {
     ...rest,
     eventId: newId,

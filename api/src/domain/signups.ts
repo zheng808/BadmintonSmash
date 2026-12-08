@@ -33,6 +33,11 @@ export async function hostUpdateSignup(deps: Deps, eventId: string, hostId: stri
     // fall back to the fixed fee or the host's estimate; otherwise the status alone is recorded.
     set.paymentStatus = input.paymentStatus;
     set.paidAt = input.paymentStatus === 'paid' ? nowIso : undefined;
+    // After settlement, a paid row kept its pre-paid amount; sending it back to unpaid re-syncs it to the share.
+    if (input.paymentStatus === 'unpaid' && signup.paymentStatus === 'paid' && event.settlement && input.amountOwedCents === undefined) {
+      const share = event.settlement.amounts[targetUserId] ?? event.settledPerPlayerCents;
+      if (share !== undefined) set.amountOwedCents = share;
+    }
     if (signup.amountOwedCents === undefined && input.amountOwedCents === undefined) {
       const fallback = input.paymentStatus === 'paid' ? (event.fee.fixedAmountCents ?? event.fee.estimateCents) : event.fee.fixedAmountCents;
       if (fallback !== undefined) set.amountOwedCents = fallback;

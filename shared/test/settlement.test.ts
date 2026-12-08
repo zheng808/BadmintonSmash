@@ -32,6 +32,18 @@ describe('computeSettlement', () => {
     expect(r2.surplusCents).toBe(2000);
   });
 
+  it('per-person entry records total = N × per player with zero surplus', () => {
+    const r = computeSettlement({ courtCostCents: 0, shuttleCount: 0, shuttleUnitCostCents: 0, payerIds: ids(11), perPlayerOverrideCents: 2000 });
+    expect(r.totalCents).toBe(22000);
+    expect(r.perPlayerCents).toBe(2000);
+    expect(r.surplusCents).toBe(0);
+    expect(r.amounts.u3).toBe(2000);
+    // per-user overrides still apply on top
+    const r2 = computeSettlement({ courtCostCents: 0, shuttleCount: 0, shuttleUnitCostCents: 0, payerIds: ids(3), perPlayerOverrideCents: 1000, overrides: { u1: 0 } });
+    expect(r2.totalCents).toBe(3000);
+    expect(r2.surplusCents).toBe(-1000);
+  });
+
   it('handles no payers and duplicate ids', () => {
     expect(computeSettlement({ courtCostCents: 100, shuttleCount: 1, shuttleUnitCostCents: 50, payerIds: [] })).toEqual({
       totalCents: 150, payerCount: 0, perPlayerCents: 0, surplusCents: 0, amounts: {},

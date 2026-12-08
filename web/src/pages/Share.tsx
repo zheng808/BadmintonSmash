@@ -70,6 +70,10 @@ export function SharePage() {
         <div className="small" style={{ wordBreak: 'break-all' }}>
           {url}
         </div>
+        <div className="muted small">
+          {event.visibility === 'public' ? t.share.modePublic : t.share.modeLink} ·{' '}
+          <Link to={`/e/${event.eventId}/edit`}>{t.share.editVisibility}</Link>
+        </div>
         <div className="row">
           <Button onClick={() => void shareLink()}>{t.share.link}</Button>
           <Button variant="secondary" onClick={copyRoster}>

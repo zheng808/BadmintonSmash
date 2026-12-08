@@ -65,7 +65,11 @@ export function MoneyPage() {
           </div>
           <div className="muted small">{formatDate(o.startsAt, o.timezone, locale)}</div>
           <div className="row between">
-            <span className="title num">{formatCents(o.amountOwedCents, o.currency, locale)}</span>
+            <span className="title num">
+              {o.paymentStatus === 'paid' && o.settledPerPlayerCents !== undefined && o.settledPerPlayerCents !== o.amountOwedCents
+                ? t.event.paidVsShare(formatCents(o.amountOwedCents, o.currency, locale), formatCents(o.settledPerPlayerCents, o.currency, locale))
+                : formatCents(o.amountOwedCents, o.currency, locale)}
+            </span>
             <span className="muted small">{t.money.payTo(o.hostDisplayName)}</span>
           </div>
           <PaymentHandles handles={o.paymentHandles} />

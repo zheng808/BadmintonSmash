@@ -56,11 +56,14 @@ export function PaymentCard({ detail }: { detail: EventDetail }) {
   const update = useHostUpdateSignup(event.eventId);
   if (!me.isHost || !collectsPayments(event)) return null;
   const currency = event.fee.currency;
-  const confirmed = roster.filter(isHostView).filter((s) => s.status === 'confirmed');
+  const full = roster.filter(isHostView);
+  const confirmed = full.filter((s) => s.status === 'confirmed');
+  // Players who left but were charged a share (late cancels included at settlement) are collected from too.
+  const charged = full.filter((s) => s.status !== 'confirmed' && s.status !== 'waitlisted' && s.amountOwedCents !== undefined);
   // The host's own share is in the split but never collected: it stays out of the counts and sums,
   // pinned under the list with just the "not paying a share" switch.
   const self = confirmed.find((s) => s.userId === event.hostId);
-  const players = confirmed.filter((s) => s.userId !== event.hostId).sort((a, b) => ORDER[payState(a)] - ORDER[payState(b)] || a.seq - b.seq);
+  const players = [...confirmed, ...charged].filter((s) => s.userId !== event.hostId).sort((a, b) => ORDER[payState(a)] - ORDER[payState(b)] || a.seq - b.seq);
   const counts = { paid: 0, claimed: 0, unpaid: 0, waived: 0 };
   let collected = 0;
   let outstanding = 0;
@@ -98,8 +101,17 @@ export function PaymentCard({ detail }: { detail: EventDetail }) {
             <div className="item" key={s.userId} style={st === 'claimed' ? { background: 'var(--accent-soft)', margin: '0 -8px', padding: '8px', borderRadius: 'var(--r-sm)' } : undefined}>
               <Avatar id={s.userId} name={s.displayName} />
               <span className="grow">
-                <span className="name">{s.displayName}</span>
-                <div className="caption muted num">{cents !== undefined ? formatCents(cents, currency, locale) : ''}</div>
+                <span className="name">
+                  {s.displayName}
+                  {s.status !== 'confirmed' ? <span className="caption muted"> · {t.pay.leftLate}</span> : null}
+                </span>
+                <div className="caption muted num">
+                  {st === 'paid' && event.settledPerPlayerCents !== undefined && s.amountOwedCents !== undefined && s.amountOwedCents !== event.settledPerPlayerCents
+                    ? t.event.paidVsShare(formatCents(s.amountOwedCents, currency, locale), formatCents(event.settledPerPlayerCents, currency, locale))
+                    : cents !== undefined
+                      ? formatCents(cents, currency, locale)
+                      : ''}
+                </div>
               </span>
               <PayPill state={st} />
               {st === 'paid' ? (

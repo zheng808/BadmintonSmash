@@ -55,17 +55,23 @@ type Window = { startsAt?: string | null; endsAt?: string | null; signupOpensAt?
 const endsAfterStarts = (e: Window) => !e.startsAt || !e.endsAt || Date.parse(e.endsAt) > Date.parse(e.startsAt);
 const windowOrdered = (e: Window) =>
   !e.signupOpensAt || !e.signupClosesAt || Date.parse(e.signupClosesAt) > Date.parse(e.signupOpensAt);
+/** The sign-up window must end by the start time (and open before it). */
+const windowBeforeStart = (e: Window) =>
+  (!e.signupClosesAt || !e.startsAt || Date.parse(e.signupClosesAt) <= Date.parse(e.startsAt)) &&
+  (!e.signupOpensAt || !e.startsAt || Date.parse(e.signupOpensAt) < Date.parse(e.startsAt));
 
 export const CreateEventInput = z
   .strictObject({
     ...eventCore,
     fee: FeeInput,
-    visibility: Visibility.default('link'),
+    /** Public by default so 发现 fills up; hosts switch a session to link-only when they want privacy. */
+    visibility: Visibility.default('public'),
     hostIsPlaying: z.boolean().default(true),
     draft: z.boolean().default(false),
   })
   .refine(endsAfterStarts, { message: 'endsAt must be after startsAt', path: ['endsAt'] })
-  .refine(windowOrdered, { message: 'signupClosesAt must be after signupOpensAt', path: ['signupClosesAt'] });
+  .refine(windowOrdered, { message: 'signupClosesAt must be after signupOpensAt', path: ['signupClosesAt'] })
+  .refine(windowBeforeStart, { message: 'the sign-up window must open and close before startsAt', path: ['signupClosesAt'] });
 export type CreateEventInput = z.infer<typeof CreateEventInput>;
 export type CreateEventForm = z.input<typeof CreateEventInput>;
 
@@ -85,7 +91,8 @@ export const UpdateEventInput = z
   })
   .partial()
   .refine(endsAfterStarts, { message: 'endsAt must be after startsAt', path: ['endsAt'] })
-  .refine(windowOrdered, { message: 'signupClosesAt must be after signupOpensAt', path: ['signupClosesAt'] });
+  .refine(windowOrdered, { message: 'signupClosesAt must be after signupOpensAt', path: ['signupClosesAt'] })
+  .refine(windowBeforeStart, { message: 'the sign-up window must open and close before startsAt', path: ['signupClosesAt'] });
 export type UpdateEventInput = z.infer<typeof UpdateEventInput>;
 
 export const Event = z.object({

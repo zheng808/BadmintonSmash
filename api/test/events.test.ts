@@ -75,6 +75,20 @@ describe('create', () => {
     expect(fixedNoAmount.status).toBe(400);
   });
 
+  it('defaults new events to public and lists them in /public/events; link-only stays hidden', async () => {
+    const d = await createEvent(ctx, 'host', { title: 'Default visibility event' });
+    expect(d.event.visibility).toBe('public');
+    const hidden = await createEvent(ctx, 'host', { title: 'Explicit link-only event', visibility: 'link' });
+    expect(hidden.event.visibility).toBe('link');
+    const pub = await call(ctx, 'GET', '/v1/public/events?limit=50');
+    expect(pub.status).toBe(200);
+    const ids = pub.body.items.map((e: { eventId: string }) => e.eventId);
+    expect(ids).toContain(d.event.eventId);
+    expect(ids).not.toContain(hidden.event.eventId);
+    // The explicit "link" value still round-trips through the public detail endpoint (anyone with the link).
+    expect((await call(ctx, 'GET', `/v1/public/events/${hidden.event.eventId}`)).status).toBe(200);
+  });
+
   it('normalises offset timestamps to UTC', async () => {
     const d = await createEvent(ctx, 'host', { startsAt: '2026-12-05T19:00:00-08:00', endsAt: '2026-12-05T21:00:00-08:00' });
     expect(d.event.startsAt).toBe('2026-12-06T03:00:00.000Z');
@@ -162,8 +176,13 @@ describe('update and transitions', () => {
     expect((await join(ctx, id, p!)).status).toBe(201);
     expect((await call(ctx, 'POST', `/v1/events/${id}/close`, { user: 'host' })).body.event.status).toBe('closed');
     expect((await join(ctx, id, 'stranger')).body.error.code).toBe('event_not_open');
+    expect((await detail(ctx, id, 'stranger')).me.cannotJoinCode).toBe('event_not_open');
     expect((await call(ctx, 'POST', `/v1/events/${id}/close`, { user: 'host' })).status).toBe(409);
     expect((await call(ctx, 'POST', `/v1/events/${id}/reopen`, { user: 'host' })).body.event.status).toBe('open');
+    const tooEarly = await call(ctx, 'POST', `/v1/events/${id}/complete`, { user: 'host' });
+    expect(tooEarly.status).toBe(409);
+    expect(tooEarly.body.error.message).toBe('Session has not started yet');
+    ctx.clock.advance(2 * DAY + HOUR); // session has started
     expect((await call(ctx, 'POST', `/v1/events/${id}/complete`, { user: 'host' })).body.event.status).toBe('completed');
     expect((await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { title: 'nope!' } })).status).toBe(409);
     expect((await call(ctx, 'POST', `/v1/events/${id}/cancel`, { user: 'host' })).status).toBe(409);
@@ -178,6 +197,36 @@ describe('update and transitions', () => {
     expect(ev[0]!.userIds).toEqual([p]);
     expect(ev[0]!.payload?.reason).toBe('Courts flooded');
     expect((await join(ctx, d2.event.eventId, 'stranger')).status).toBe(409);
+    ctx.clock.set('2026-11-18T18:00:00Z');
+  });
+
+  it('rejects a merged sign-up window that no longer sits before startsAt', async () => {
+    const start = new Date(ctx.clock.now.getTime() + 3 * DAY);
+    const d = await createEvent(ctx, 'host', {
+      startsAt: start.toISOString(),
+      endsAt: new Date(start.getTime() + 2 * HOUR).toISOString(),
+      signupOpensAt: new Date(start.getTime() - 2 * DAY).toISOString(),
+      signupClosesAt: new Date(start.getTime() - DAY).toISOString(),
+    });
+    const id = d.event.eventId;
+    // Moving the start earlier than the stored close time is rejected with the same shape as the endsAt check.
+    const earlier = new Date(start.getTime() - 36 * HOUR);
+    const r1 = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { startsAt: earlier.toISOString(), endsAt: new Date(earlier.getTime() + HOUR).toISOString() } });
+    expect(r1.status).toBe(400);
+    expect(r1.body.error).toMatchObject({ code: 'validation_error', message: 'the sign-up window must open and close before startsAt', details: [{ path: ['signupClosesAt'] }] });
+    // Opening after the stored start is rejected too; a later start that keeps the window in front is fine.
+    const r2 = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { signupOpensAt: new Date(start.getTime() + HOUR).toISOString() } });
+    expect(r2.status).toBe(400);
+    expect(r2.body.error.details).toEqual([{ path: ['signupOpensAt'] }]);
+    const r3 = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { signupClosesAt: new Date(start.getTime() - 3 * DAY).toISOString() } });
+    expect(r3.status).toBe(400);
+    expect(r3.body.error.message).toBe('signupClosesAt must be after signupOpensAt');
+    const later = new Date(start.getTime() + DAY);
+    const ok = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { startsAt: later.toISOString(), endsAt: new Date(later.getTime() + HOUR).toISOString() } });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.event.signupClosesAt).toBe(d.event.signupClosesAt);
+    expect(ok.body.event.startsAt).toBe(later.toISOString());
+    expect(ok.body.event.version).toBe(d.event.version + 1); // only the accepted edit touched the item
   });
 
   it('duplicates an event without roster or settlement', async () => {
@@ -204,7 +253,7 @@ describe('lists', () => {
       await user(local, 'h');
       await user(local, 'v');
       const e1 = await createEvent(local, 'h', { title: 'Alpha public', visibility: 'public' });
-      const e2 = await createEvent(local, 'h', { title: 'Beta link-only' });
+      const e2 = await createEvent(local, 'h', { title: 'Beta link-only', visibility: 'link' });
       const e3 = await createEvent(local, 'h', { title: 'Gamma public later', visibility: 'public', startsAt: new Date(local.clock.now.getTime() + 5 * DAY).toISOString(), endsAt: new Date(local.clock.now.getTime() + 5 * DAY + HOUR).toISOString() });
       const draft = await createEvent(local, 'h', { title: 'Draft public', visibility: 'public', draft: true });
       await join(local, e1.event.eventId, 'v');
@@ -257,6 +306,8 @@ describe('lists', () => {
     const view = await detail(ctx, d.event.eventId, 'stranger');
     expect(view.me.isHost).toBe(false);
     expect(view.me.canJoin).toBe(true);
+    expect(view.me.cannotJoinCode).toBeUndefined();
+    expect(view.me.signup).toBeUndefined();
     for (const row of view.roster) {
       expect(row).not.toHaveProperty('email');
       expect(row).not.toHaveProperty('note');
@@ -273,5 +324,76 @@ describe('lists', () => {
     expect(nf.status).toBe(404);
     expect(nf.body.error.code).toBe('not_found');
     expect((await call(ctx, 'GET', `/v1/events/doesnotexist1`, { user: 'host' })).status).toBe(404);
+  });
+});
+
+describe('walkthrough regressions', () => {
+  it('a duplicate of a settled event is not marked settled', async () => {
+    const local = await createTestContext();
+    await user(local, 'h');
+    const src = await createEvent(local, 'h', { title: 'Settled source', capacity: 4 });
+    const [p] = await users(local, 'dup', 1);
+    await join(local, src.event.eventId, p!);
+    local.clock.advance(2 * DAY + 3 * HOUR);
+    const fin = await call(local, 'POST', `/v1/events/${src.event.eventId}/settlement/finalize`, {
+      user: 'h', body: { courtCostCents: 4000, shuttleCount: 0, shuttleUnitCostCents: 0 },
+    });
+    expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+    const start = new Date(local.clock.now.getTime() + 3 * DAY);
+    const dup = await call(local, 'POST', `/v1/events/${src.event.eventId}/duplicate`, {
+      user: 'h', body: { startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 2 * HOUR).toISOString() },
+    });
+    expect(dup.status, JSON.stringify(dup.body)).toBe(201);
+    expect(dup.body.event.settledPerPlayerCents).toBeUndefined();
+    expect(dup.body.event.settledAt).toBeUndefined();
+    expect(dup.body.event.settlement).toBeUndefined();
+    const hosting = await call(local, 'GET', '/v1/events?scope=hosting', { user: 'h' });
+    const copy = hosting.body.items.find((e: { eventId: string }) => e.eventId === dup.body.event.eventId);
+    expect(copy.settledPerPlayerCents).toBeUndefined();
+    await local.cleanup();
+  });
+
+  it("switching the fee mode keeps the host's own row auto-settled / clear", async () => {
+    const d = await createEvent(ctx, 'host', { title: 'Fee flip', fee: { mode: 'settle_after', currency: 'CAD', estimateCents: 1000 } });
+    const id = d.event.eventId;
+    const [p] = await users(ctx, 'ff', 1);
+    await join(ctx, id, p!);
+    const toFixed = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { fee: { mode: 'fixed', currency: 'CAD', fixedAmountCents: 1500 } } });
+    expect(toFixed.status).toBe(200);
+    let rows = Object.fromEntries(toFixed.body.roster.map((s: { userId: string }) => [s.userId, s]));
+    expect(rows['host']).toMatchObject({ amountOwedCents: 1500, paymentStatus: 'paid', paidAt: expect.any(String) });
+    expect(rows[p!]).toMatchObject({ amountOwedCents: 1500, paymentStatus: 'unpaid' });
+    const toAa = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { fee: { mode: 'settle_after', currency: 'CAD' } } });
+    rows = Object.fromEntries(toAa.body.roster.map((s: { userId: string }) => [s.userId, s]));
+    expect(rows['host']!.amountOwedCents).toBeUndefined();
+    expect(rows['host']!.paymentStatus).toBeUndefined();
+    expect(rows[p!]!.amountOwedCents).toBeUndefined();
+    const money = await call(ctx, 'GET', '/v1/me/money', { user: 'host' });
+    expect(money.body.owed.find((o: { eventId: string }) => o.eventId === id)).toBeUndefined();
+  });
+});
+
+describe('cancelling a session that collects money', () => {
+  it('clears unpaid shares so nobody is still asked to pay; paid rows stay as the refund list', async () => {
+    const d = await createEvent(ctx, 'host', { title: 'Cancelled fixed', capacity: 6, fee: { mode: 'fixed', currency: 'CAD', fixedAmountCents: 1000 } });
+    const id = d.event.eventId;
+    const [a, b] = await users(ctx, 'cx', 2);
+    await join(ctx, id, a!);
+    await join(ctx, id, b!);
+    await call(ctx, 'PATCH', `/v1/events/${id}/signups/${b}`, { user: 'host', body: { paymentStatus: 'paid' } });
+    const before = await call(ctx, 'GET', '/v1/events?scope=upcoming', { user: a });
+    expect(before.body.items.find((e: { eventId: string }) => e.eventId === id)).toMatchObject({ myAmountOwedCents: 1000, myPaymentStatus: 'unpaid' });
+    const r = await call(ctx, 'POST', `/v1/events/${id}/cancel`, { user: 'host', body: { reason: 'Gym closed' } });
+    expect(r.status).toBe(200);
+    const rows = Object.fromEntries(r.body.roster.map((s: { userId: string }) => [s.userId, s]));
+    expect(rows[a!]!.amountOwedCents).toBeUndefined();
+    expect(rows[a!]!.paymentStatus).toBeUndefined();
+    expect(rows[b!]).toMatchObject({ amountOwedCents: 1000, paymentStatus: 'paid' });
+    const mine = await detail(ctx, id, a!);
+    expect(mine.me.signup?.amountOwedCents).toBeUndefined();
+    const after = await call(ctx, 'GET', '/v1/events?scope=upcoming', { user: a });
+    const item = after.body.items.find((e: { eventId: string }) => e.eventId === id);
+    expect(item?.myAmountOwedCents).toBeUndefined();
+    expect((await call(ctx, 'GET', '/v1/me/money', { user: a })).body.owed.find((o: { eventId: string }) => o.eventId === id)).toBeUndefined();
   });
 });

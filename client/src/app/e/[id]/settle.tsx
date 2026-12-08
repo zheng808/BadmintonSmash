@@ -7,16 +7,16 @@ import { useEvent, useFinalize, useSettlement } from '@/api/hooks';
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
-import { Pill } from '@/components/Pill';
 import { useDialog } from '@/components/Dialog';
 import { EmptyState } from '@/components/EmptyState';
-import { StickyActionBar } from '@/components/StickyActionBar';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { FormSection } from '@/components/FormSection';
-import { ListSkeleton } from '@/components/Skeleton';
 import { MoneyField } from '@/components/MoneyField';
+import { Pill } from '@/components/Pill';
 import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
+import { ListSkeleton } from '@/components/Skeleton';
+import { StickyActionBar } from '@/components/StickyActionBar';
 import { SwitchRow } from '@/components/SwitchRow';
 import { Radius, Spacing, StickyBarHeight } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -27,6 +27,12 @@ function isHostView(s: Signup | { userId: string }): s is Signup {
   return 'partySize' in s;
 }
 
+type Mode = 'perPerson' | 'total';
+
+/**
+ * Settlement, per-person first: the host types what each player pays; "按总费用平摊" flips to
+ * entering a total that is split equally. Posts the shared SettlementInput either way.
+ */
 export default function SettleScreen() {
   const t = useT();
   const theme = useTheme();
@@ -37,33 +43,46 @@ export default function SettleScreen() {
   const existing = useSettlement(id, isHost);
   const finalize = useFinalize(id);
 
-  /** Owner decision: settlement is one total, no breakdown. */
+  const [mode, setMode] = useState<Mode>('perPerson');
+  const [perPersonCents, setPerPersonCents] = useState<number | undefined>();
   const [totalCents, setTotalCents] = useState<number | undefined>();
   const [payers, setPayers] = useState<PayerRule>('attended');
   const [includeLateCancels, setIncludeLateCancels] = useState<string[]>([]);
-  const [perPlayerOverrideCents, setPerPlayerOverrideCents] = useState<number | undefined>();
+  const [hostShares, setHostShares] = useState(true);
   const [overrides, setOverrides] = useState<Record<string, number>>({});
   const [showOverrides, setShowOverrides] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [warnings, setWarnings] = useState<string[]>([]);
   const [seeded, setSeeded] = useState(false);
 
-  // Seed the form once from the existing settlement, else from the host's defaults.
+  const hostId = q.data?.event.hostId;
+  const fixedCents = q.data?.event.fee.mode === 'fixed' ? q.data.event.fee.fixedAmountCents : undefined;
+
+  // Seed once: existing settlement → its mode and amounts; fixed fee → per-person prefilled from the fee.
   useEffect(() => {
-    if (seeded || existing.isLoading) return;
+    if (seeded || existing.isLoading || !q.data) return;
     const s = existing.data;
     if (s) {
-      setTotalCents(s.totalCents);
+      const { [hostId ?? '']: hostOverride, ...rest } = s.overrides;
       setPayers(s.payers);
       setIncludeLateCancels(s.includeLateCancels);
-      setPerPlayerOverrideCents(s.perPlayerOverrideCents);
-      setOverrides(s.overrides);
-      setShowOverrides(Object.keys(s.overrides).length > 0 || s.perPlayerOverrideCents !== undefined);
-      setSeeded(true);
-    } else {
-      setSeeded(true);
+      setHostShares(hostOverride !== 0);
+      setOverrides(rest);
+      setShowOverrides(Object.keys(rest).length > 0);
+      if (s.perPlayerOverrideCents !== undefined) {
+        setMode('perPerson');
+        setPerPersonCents(s.perPlayerOverrideCents);
+      } else {
+        setMode('total');
+        setTotalCents(s.totalCents);
+        setPerPersonCents(s.perPlayerCents);
+      }
+    } else if (fixedCents !== undefined) {
+      setMode('perPerson');
+      setPerPersonCents(fixedCents);
     }
-  }, [seeded, existing.isLoading, existing.data]);
+    setSeeded(true);
+  }, [seeded, existing.isLoading, existing.data, q.data, hostId, fixedCents]);
 
   if (q.isLoading || (isHost && existing.isLoading)) {
     return (
@@ -83,7 +102,7 @@ export default function SettleScreen() {
   if (!isHost) {
     return (
       <Screen>
-        <EmptyState title={t.event.notFound} />
+        <EmptyState title={t.event.notFound} icon="lock-closed-outline" />
       </Screen>
     );
   }
@@ -91,39 +110,35 @@ export default function SettleScreen() {
   const signups = roster.filter(isHostView);
   const canSettle = Date.now() >= Date.parse(event.startsAt) && event.status !== 'cancelled' && event.status !== 'draft';
   const lateCancels = signups.filter((s) => s.status === 'cancelled' && s.lateCancel);
-  const payerIds = selectPayers(signups, payers, includeLateCancels);
+  const rulePayers = selectPayers(signups, payers, includeLateCancels);
+  const hostInPayers = hostId !== undefined && rulePayers.includes(hostId);
+  /** A host who does not share is kept in the payer set with a 0 override (API contract), but excluded from the counts shown. */
+  const effectiveOverrides: Record<string, number> = { ...overrides, ...(hostInPayers && !hostShares && hostId ? { [hostId]: 0 } : {}) };
+  const payingIds = rulePayers.filter((uid) => effectiveOverrides[uid] !== 0);
+  const payingCount = payingIds.length;
   const result = computeSettlement({
-    courtCostCents: totalCents ?? 0,
+    courtCostCents: mode === 'total' ? totalCents ?? 0 : 0,
     shuttleCount: 0,
     shuttleUnitCostCents: 0,
     otherCostCents: 0,
-    payerIds,
-    perPlayerOverrideCents,
-    overrides,
+    payerIds: rulePayers,
+    perPlayerOverrideCents: mode === 'perPerson' ? perPersonCents ?? 0 : undefined,
+    overrides: effectiveOverrides,
   });
+  const perPersonShown = mode === 'perPerson' ? perPersonCents ?? 0 : result.perPlayerCents;
+  const totalShown = mode === 'perPerson' ? (perPersonCents ?? 0) * payingCount : totalCents ?? 0;
   const byId = new Map(signups.map((s) => [s.userId, s]));
-
-  const summary = signups.reduce(
-    (acc, s) => {
-      if (s.amountOwedCents === undefined) return acc;
-      if (s.paymentStatus === 'paid') acc.collected += s.amountOwedCents;
-      else if (s.paymentStatus === 'waived') acc.waived += s.amountOwedCents;
-      else acc.outstanding += s.amountOwedCents;
-      return acc;
-    },
-    { collected: 0, outstanding: 0, waived: 0 },
-  );
 
   const buildInput = () => {
     const candidate = {
-      courtCostCents: totalCents ?? 0,
+      courtCostCents: mode === 'total' ? totalCents ?? 0 : 0,
       shuttleCount: 0,
       shuttleUnitCostCents: 0,
       otherCostCents: 0,
       payers,
       includeLateCancels,
-      perPlayerOverrideCents,
-      overrides,
+      perPlayerOverrideCents: mode === 'perPerson' ? perPersonCents : undefined,
+      overrides: effectiveOverrides,
     };
     const parsed = SettlementInput.safeParse(candidate);
     if (!parsed.success) {
@@ -137,7 +152,7 @@ export default function SettleScreen() {
   const onFinalize = async () => {
     const input = buildInput();
     if (!input) return;
-    if (payerIds.length === 0) {
+    if (payingCount === 0) {
       setErrors({ payers: t.settle.noPayers });
       return;
     }
@@ -148,11 +163,22 @@ export default function SettleScreen() {
         setWarnings(r.warnings);
         dialog.toast(t.settle.finalized);
       },
+      onError: (e) => dialog.toast(errorMessage(e)),
     });
   };
 
-  const toggleLateCancel = (userId: string) =>
-    setIncludeLateCancels((prev) => (prev.includes(userId) ? prev.filter((u) => u !== userId) : [...prev, userId]));
+  const toggleLateCancel = (userId: string) => setIncludeLateCancels((prev) => (prev.includes(userId) ? prev.filter((u) => u !== userId) : [...prev, userId]));
+
+  const summary = signups.reduce(
+    (acc, s) => {
+      if (s.amountOwedCents === undefined) return acc;
+      if (s.paymentStatus === 'paid') acc.collected += s.amountOwedCents;
+      else if (s.paymentStatus === 'waived') acc.waived += s.amountOwedCents;
+      else acc.outstanding += s.amountOwedCents;
+      return acc;
+    },
+    { collected: 0, outstanding: 0, waived: 0 },
+  );
 
   return (
     <View style={styles.root}>
@@ -161,142 +187,169 @@ export default function SettleScreen() {
           <View style={styles.flex}>
             <AppText variant="caption">{t.settle.totalLabel}</AppText>
             <AppText variant="title" tabular>
-              {formatCents(result.totalCents, currency)}
+              {formatCents(totalShown, currency)}
             </AppText>
           </View>
           <View style={styles.pinnedStat}>
             <AppText variant="caption">{t.settle.payerCount}</AppText>
             <AppText variant="heading" tabular>
-              {result.payerCount}
+              {payingCount}
             </AppText>
           </View>
           <View style={styles.pinnedStat}>
             <AppText variant="caption">{t.settle.perPlayer}</AppText>
             <AppText variant="heading" tabular color="primary">
-              {formatCents(result.perPlayerCents, currency)}
+              {formatCents(perPersonShown, currency)}
             </AppText>
           </View>
         </View>
         {existing.data ? <Pill label={`${t.settle.finalized} · v${existing.data.version}`} variant="paid" small /> : null}
       </View>
       <Screen bottomInset={StickyBarHeight}>
-      {!canSettle ? <ErrorBanner tone="info" message={t.settle.notYet} /> : null}
-      {finalize.isError ? <ErrorBanner message={errorMessage(finalize.error)} /> : null}
+        {!canSettle ? <ErrorBanner tone="info" message={t.settle.notYet} /> : null}
+        {finalize.isError ? <ErrorBanner message={errorMessage(finalize.error)} /> : null}
 
-      <FormSection title={t.settle.title}>
-        <MoneyField label={t.settle.totalCost} cents={totalCents} onChangeCents={setTotalCents} currency={currency} error={errors.courtCostCents} autoFocus={!existing.data} />
-      </FormSection>
+        <FormSection title={t.settle.title}>
+          {mode === 'perPerson' ? (
+            <>
+              <MoneyField label={t.settle.perPerson} cents={perPersonCents} onChangeCents={setPerPersonCents} currency={currency} error={errors.perPlayerOverrideCents} autoFocus={!existing.data && fixedCents === undefined} helper={fixedCents !== undefined && perPersonCents === fixedCents ? t.settle.fixedCaption : undefined} />
+              <AppText variant="secondary" tabular>
+                {t.settle.payersLine(payingCount, formatCents(totalShown, currency))}
+              </AppText>
+              <Button
+                title={t.settle.splitTotal}
+                variant="ghost"
+                size="sm"
+                onPress={() => {
+                  setTotalCents(totalShown || undefined);
+                  setMode('total');
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <MoneyField label={t.settle.totalCost} cents={totalCents} onChangeCents={setTotalCents} currency={currency} error={errors.courtCostCents} autoFocus />
+              <AppText variant="secondary" tabular>
+                {t.settle.perPersonLine(formatCents(result.perPlayerCents, currency))}
+                {result.surplusCents > 0 ? ` · ${t.settle.surplus} ${formatCents(result.surplusCents, currency)}` : ''}
+              </AppText>
+              <Button
+                title={t.settle.perPersonInstead}
+                variant="ghost"
+                size="sm"
+                onPress={() => {
+                  setPerPersonCents(result.perPlayerCents || undefined);
+                  setMode('perPerson');
+                }}
+              />
+            </>
+          )}
+        </FormSection>
 
-      <FormSection title={t.settle.payers}>
-        <SegmentedControl
-          options={[
-            { value: 'attended', label: t.settle.payersAttended },
-            { value: 'confirmed', label: t.settle.payersConfirmed },
-          ]}
-          value={payers}
-          onChange={setPayers}
-        />
-        {lateCancels.length > 0 ? (
-          <View style={styles.gap}>
-            <AppText variant="label">{t.settle.includeLateCancels}</AppText>
-            {lateCancels.map((s) => (
-              <SwitchRow key={s.userId} label={s.displayName} value={includeLateCancels.includes(s.userId)} onChange={() => toggleLateCancel(s.userId)} />
+        <FormSection title={t.settle.payers}>
+          <SegmentedControl
+            options={[
+              { value: 'attended', label: t.settle.payersAttended },
+              { value: 'confirmed', label: t.settle.payersConfirmed },
+            ]}
+            value={payers}
+            onChange={setPayers}
+          />
+          {hostInPayers ? <SwitchRow label={t.settle.hostShares} value={hostShares} onChange={setHostShares} /> : null}
+          {lateCancels.length > 0 ? (
+            <View style={styles.gap}>
+              <AppText variant="label" color="text">
+                {t.settle.includeLateCancels}
+              </AppText>
+              {lateCancels.map((s) => (
+                <SwitchRow key={s.userId} label={s.displayName} value={includeLateCancels.includes(s.userId)} onChange={() => toggleLateCancel(s.userId)} />
+              ))}
+            </View>
+          ) : null}
+          {errors.payers ? (
+            <AppText variant="caption" color="danger">
+              {errors.payers}
+            </AppText>
+          ) : null}
+        </FormSection>
+
+        <Card>
+          <SwitchRow label={t.settle.overrides} value={showOverrides} onChange={setShowOverrides} />
+          {showOverrides ? (
+            <View style={styles.gap}>
+              {payingIds.map((uid) => (
+                <View key={uid} style={styles.overrideRow}>
+                  <AppText style={styles.flex} numberOfLines={1}>
+                    {byId.get(uid)?.displayName ?? uid}
+                  </AppText>
+                  <View style={styles.overrideField}>
+                    <MoneyField
+                      cents={overrides[uid]}
+                      onChangeCents={(v) =>
+                        setOverrides((prev) => {
+                          const next = { ...prev };
+                          if (v === undefined) delete next[uid];
+                          else next[uid] = v;
+                          return next;
+                        })
+                      }
+                      currency={currency}
+                      placeholder={formatCents(perPersonShown, currency)}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </Card>
+
+        {warnings.length > 0 ? (
+          <Card>
+            <AppText variant="heading">{t.settle.warnings}</AppText>
+            {warnings.map((w, i) => (
+              <AppText key={i} variant="secondary">
+                • {w}
+              </AppText>
             ))}
-          </View>
+          </Card>
         ) : null}
-        {errors.payers ? (
-          <AppText variant="small" color="danger">
-            {errors.payers}
-          </AppText>
-        ) : null}
-      </FormSection>
 
-      <Card>
-        <AppText variant="subheading">{t.settle.preview}</AppText>
-        <Line label={t.settle.total} value={formatCents(result.totalCents, currency)} />
-        <Line label={t.settle.payerCount} value={String(result.payerCount)} />
-        <Line label={t.settle.perPlayer} value={formatCents(result.perPlayerCents, currency)} strong />
-        {result.surplusCents !== 0 ? (
-          <Line label={result.surplusCents > 0 ? t.settle.surplus : t.settle.shortfall} value={formatCents(Math.abs(result.surplusCents), currency)} />
-        ) : null}
-        <SwitchRow label={t.settle.overrides} value={showOverrides} onChange={setShowOverrides} />
-        {showOverrides ? (
-          <View style={styles.gap}>
-            <MoneyField label={t.settle.perPlayerOverride} cents={perPlayerOverrideCents} onChangeCents={setPerPlayerOverrideCents} currency={currency} optional={t.common.optional} />
-            {payerIds.map((uid) => (
-              <View key={uid} style={styles.overrideRow}>
-                <AppText style={styles.flex} numberOfLines={1}>
-                  {byId.get(uid)?.displayName ?? uid}
-                </AppText>
-                <View style={styles.overrideField}>
-                  <MoneyField
-                    cents={overrides[uid]}
-                    onChangeCents={(v) =>
-                      setOverrides((prev) => {
-                        const next = { ...prev };
-                        if (v === undefined) delete next[uid];
-                        else next[uid] = v;
-                        return next;
-                      })
-                    }
-                    currency={currency}
-                    placeholder={formatCents(result.perPlayerCents, currency)}
+        {existing.data ? (
+          <Card>
+            <AppText variant="heading">{t.settle.summary}</AppText>
+            <Line label={t.settle.collected} value={formatCents(summary.collected, currency)} />
+            <Line label={t.settle.outstanding} value={formatCents(summary.outstanding, currency)} />
+            <Line label={t.settle.waived} value={formatCents(summary.waived, currency)} />
+            {signups
+              .filter((s) => s.amountOwedCents !== undefined)
+              .map((s) => (
+                <View key={s.userId} style={[styles.payerRow, { borderColor: theme.border }]}>
+                  <AppText style={styles.flex}>{s.displayName}</AppText>
+                  <AppText variant="secondary" tabular>
+                    {formatCents(s.amountOwedCents ?? 0, currency)}
+                  </AppText>
+                  <Pill
+                    label={s.paymentStatus === 'paid' ? t.event.paid : s.paymentStatus === 'waived' ? t.event.waived : s.claimedPaidAt ? t.event.claimedPaid : t.event.unpaid}
+                    variant={s.paymentStatus === 'paid' ? 'paid' : s.paymentStatus === 'waived' ? 'waived' : s.claimedPaidAt ? 'info' : 'unpaid'}
+                    small
                   />
                 </View>
-              </View>
-            ))}
-          </View>
+              ))}
+          </Card>
         ) : null}
-      </Card>
-
-
-      {warnings.length > 0 ? (
-        <Card>
-          <AppText variant="subheading">{t.settle.warnings}</AppText>
-          {warnings.map((w, i) => (
-            <AppText key={i} variant="secondary">
-              • {w}
-            </AppText>
-          ))}
-        </Card>
-      ) : null}
-
-      {existing.data ? (
-        <Card>
-          <AppText variant="subheading">{t.settle.summary}</AppText>
-          <Line label={t.settle.collected} value={formatCents(summary.collected, currency)} />
-          <Line label={t.settle.outstanding} value={formatCents(summary.outstanding, currency)} />
-          <Line label={t.settle.waived} value={formatCents(summary.waived, currency)} />
-          {signups
-            .filter((s) => s.amountOwedCents !== undefined)
-            .map((s) => (
-              <View key={s.userId} style={[styles.payerRow, { borderColor: theme.border }]}>
-                <AppText style={styles.flex}>{s.displayName}</AppText>
-                <AppText variant="secondary" tabular>
-                  {formatCents(s.amountOwedCents ?? 0, currency)}
-                </AppText>
-                <Pill
-                  label={s.paymentStatus === 'paid' ? t.event.paid : s.paymentStatus === 'waived' ? t.event.waived : s.claimedPaidAt ? t.event.claimedPaid : t.event.unpaid}
-                  variant={s.paymentStatus === 'paid' ? 'paid' : s.paymentStatus === 'waived' ? 'waived' : s.claimedPaidAt ? 'info' : 'unpaid'}
-                  small
-                />
-              </View>
-            ))}
-        </Card>
-      ) : null}
       </Screen>
-      <StickyActionBar helper={`${t.settle.perPlayer} ${formatCents(result.perPlayerCents, currency)}`} caption={`${t.settle.payerCount} ${result.payerCount} · ${formatCents(result.totalCents, currency)}`}>
+      <StickyActionBar helper={t.settle.perPersonLine(formatCents(perPersonShown, currency))} caption={t.settle.payersLine(payingCount, formatCents(totalShown, currency))}>
         <Button title={existing.data ? t.settle.refinalize : t.settle.finalize} onPress={() => void onFinalize()} loading={finalize.isPending} disabled={!canSettle} fullWidth />
       </StickyActionBar>
     </View>
   );
 }
 
-function Line({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Line({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.line}>
       <AppText variant="secondary">{label}</AppText>
-      <AppText variant={strong ? 'heading' : 'bodyStrong'} tabular>
+      <AppText variant="bodyStrong" tabular>
         {value}
       </AppText>
     </View>
@@ -308,10 +361,10 @@ const styles = StyleSheet.create({
   pinned: { paddingHorizontal: Spacing.x4, paddingVertical: Spacing.x3, borderBottomWidth: StyleSheet.hairlineWidth, gap: Spacing.x2 },
   pinnedInner: { flexDirection: 'row', alignItems: 'flex-end', gap: Spacing.x4, width: '100%', maxWidth: 640, alignSelf: 'center' },
   pinnedStat: { alignItems: 'flex-end', gap: 2 },
-  gap: { gap: Spacing.sm },
+  gap: { gap: Spacing.x2 },
   flex: { flex: 1 },
   line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  overrideRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  overrideRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.x2 },
   overrideField: { width: 140 },
-  payerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: Spacing.sm, borderRadius: Radius.sm },
+  payerRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.x2, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: Spacing.x2, borderRadius: Radius.sm },
 });

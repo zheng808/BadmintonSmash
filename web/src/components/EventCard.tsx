@@ -1,6 +1,7 @@
 import type { EventSummary } from '@badmintonsmash/shared';
 import { Link } from 'react-router-dom';
 
+import { useMe } from '@/api/hooks';
 import { IconClock, IconPin, IconUser } from '@/components/Icons';
 import { LevelChip } from '@/components/LevelChip';
 import { Chip, Meter } from '@/components/ui';
@@ -11,6 +12,8 @@ import { formatDateParts, formatTime } from '@/lib/format';
 export function EventCard({ e }: { e: EventSummary }) {
   const t = useT();
   const locale = useLocale();
+  const me = useMe();
+  const mine = me.data?.userId === e.hostId; // host-only pill; undefined when signed out
   const d = formatDateParts(e.startsAt, e.timezone, locale);
   const left = e.capacity - e.confirmedCount;
   const fee = feeText(e, t, locale, false);
@@ -27,6 +30,7 @@ export function EventCard({ e }: { e: EventSummary }) {
           <span className="heading">{e.title}</span>
           <LevelChip level={e.level} />
           {e.status !== 'open' ? <StatusChip status={e.status} /> : null}
+          {mine ? <VisibilityChip visibility={e.visibility} /> : null}
         </div>
         <div className="meta">
           <IconPin />
@@ -58,4 +62,10 @@ export function StatusChip({ status }: { status: EventSummary['status'] }) {
   const t = useT();
   const tone = status === 'open' ? 'ok' : status === 'cancelled' ? 'danger' : status === 'draft' ? 'warn' : undefined;
   return <Chip tone={tone}>{t.status[status]}</Chip>;
+}
+
+/** Host-only pill: listed in Explore (public) or reachable by link only. Never shown to non-hosts. */
+export function VisibilityChip({ visibility }: { visibility: EventSummary['visibility'] }) {
+  const t = useT();
+  return visibility === 'public' ? <Chip tone="primary">{t.event.visibilityPublic}</Chip> : <Chip>{t.event.visibilityLink}</Chip>;
 }

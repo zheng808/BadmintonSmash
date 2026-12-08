@@ -57,11 +57,11 @@ Base URL: `https://<api-id>.execute-api.<region>.amazonaws.com/v1` (dev) or `htt
 | POST | `/events/{eventId}/cancel` | `{ reason? }` | `EventDetail` | host |
 | POST | `/events/{eventId}/duplicate` | `{ startsAt, endsAt }` | `EventDetail` (201) | host |
 
-`CreateEventInput`: title, description?, venue {name, address?, mapUrl?, placeId?, lat?, lng?}, startsAt, endsAt, timezone, capacity (1–200), courts?, level? (`beginner`\|`intermediate`\|`advanced`), shuttleBrand? (≤ 60 chars), visibility (`link`\|`public`, default link), signupOpensAt?, signupClosesAt?, cancelDeadlineHours?, fee {mode, currency, fixedAmountCents?, estimateCents?}, hostIsPlaying (default true), draft (default false).
+`CreateEventInput`: title, description?, venue {name, address?, mapUrl?, placeId?, lat?, lng?}, startsAt, endsAt, timezone, capacity (1–200), courts?, level? (`beginner`\|`intermediate`\|`advanced`), shuttleBrand? (≤ 60 chars), visibility (`public`\|`link`, default public), signupOpensAt?, signupClosesAt?, cancelDeadlineHours?, fee {mode, currency, fixedAmountCents?, estimateCents?}, hostIsPlaying (default true), draft (default false).
 
 `EventDetail.host`: { userId, displayName, paymentHandles } — how to pay the host; shown to every signed-in viewer, never in the public view.
 
-`EventDetail.me`: { isHost, signup?: Signup, position?: number, canJoin: boolean, cannotJoinReason?: string }.
+`EventDetail.me`: { isHost, signup?: Signup (the viewer's own row, including cancelled/removed), position?: number, canJoin: boolean, cannotJoinCode?: `already_signed_up`\|`removed`\|`event_not_open`\|`signup_not_open_yet`\|`signup_window_closed`, cannotJoinReason?: string (English fallback) }.
 
 `roster`: array of `Signup` (host) or `SignupPublic` (others: userId, displayName, skillLevel?, status, seq, joinedAt, paymentStatus?). Sorted confirmed by seq, then waitlisted by seq.
 

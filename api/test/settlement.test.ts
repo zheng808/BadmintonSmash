@@ -50,7 +50,7 @@ describe('settle after', () => {
     expect(hostMoney.body.owed.find((o: { eventId: string }) => o.eventId === eventId)).toBeUndefined();
     const playerMoney = await call(ctx, 'GET', '/v1/me/money', { user: players[0] });
     expect(playerMoney.body.owed).toEqual([
-      expect.objectContaining({ eventId, amountOwedCents: 1040, paymentStatus: 'unpaid', hostDisplayName: 'Alex', paymentHandles: { etransfer: 'alex@test.dev', wechat: 'alex-wx' } }),
+      expect.objectContaining({ eventId, amountOwedCents: 1040, paymentStatus: 'unpaid', hostDisplayName: 'Alex', settledPerPlayerCents: 1040, paymentHandles: { etransfer: 'alex@test.dev', wechat: 'alex-wx' } }),
     ]);
     const fin = ctx.publisher.ofType('fee.finalized');
     expect(fin).toHaveLength(1);
@@ -256,12 +256,50 @@ describe('settle after', () => {
     const money = await call(ctx, 'GET', '/v1/me/money', { user: 'host' });
     const find = (id: string) => money.body.owedToMe.find((o: { eventId: string }) => o.eventId === id);
     expect(find(fixed.event.eventId)).toMatchObject({ collectedCents: 1500, outstandingCents: 1500, waivedCents: 0, paidCount: 1, unpaidCount: 1, claimedCount: 0, currency: 'CAD' });
+    const bOwed = (await call(ctx, 'GET', '/v1/me/money', { user: b })).body.owed.find((o: { eventId: string }) => o.eventId === fixed.event.eventId);
+    expect(bOwed).toMatchObject({ amountOwedCents: 1500, paymentStatus: 'unpaid' });
+    expect(bOwed).not.toHaveProperty('settledPerPlayerCents'); // not finalised
     expect(find(est.event.eventId)).toMatchObject({ collectedCents: 0, outstandingCents: 2400, paidCount: 0, unpaidCount: 2, claimedCount: 1 });
     expect(find(none.event.eventId)).toBeUndefined();
     expect(find(solo.event.eventId)).toBeUndefined();
     const starts: string[] = money.body.owedToMe.map((o: { startsAt: string }) => o.startsAt);
     expect(starts).toEqual([...starts].sort().reverse());
     expect(money.body.owedToMe.indexOf(find(est.event.eventId))).toBeLessThan(money.body.owedToMe.indexOf(find(fixed.event.eventId)));
+  });
+
+  it('per-person mode: zero costs plus a per-player amount charges everyone that amount', async () => {
+    const { eventId } = await fillEvent(ctx, 'host', 12, 10); // host + 10 = 11 payers
+    ctx.clock.advance(2 * DAY + 3 * HOUR);
+    const body = { courtCostCents: 0, shuttleCount: 0, shuttleUnitCostCents: 0, otherCostCents: 0, perPlayerOverrideCents: 2000, payers: 'attended' };
+    const preview = await call(ctx, 'POST', `/v1/events/${eventId}/settlement/preview`, { user: 'host', body });
+    expect(preview.body).toMatchObject({ totalCents: 22000, payerCount: 11, perPlayerCents: 2000, surplusCents: 0 });
+    const r = await call(ctx, 'POST', `/v1/events/${eventId}/settlement/finalize`, { user: 'host', body });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.settlement).toMatchObject({ totalCents: 22000, payerCount: 11, perPlayerCents: 2000, surplusCents: 0 });
+    expect(Object.values(r.body.settlement.amounts)).toEqual(Array(11).fill(2000));
+    const d = await detail(ctx, eventId, 'host');
+    expect(d.event.settledPerPlayerCents).toBe(2000);
+    for (const s of d.roster as Signup[]) expect(s.amountOwedCents).toBe(2000);
+  });
+
+  it('a pre-paid estimate stays paid at finalise; sending it back to unpaid re-syncs the amount to the share', async () => {
+    const { eventId, players } = await fillEvent(ctx, 'host', 12, 10, { fee: { mode: 'settle_after', currency: 'CAD', estimateCents: 1200 } }); // 11 payers
+    const p = players[0]!;
+    const prepaid = await call(ctx, 'PATCH', `/v1/events/${eventId}/signups/${p}`, { user: 'host', body: { paymentStatus: 'paid' } });
+    expect(prepaid.body.signup).toMatchObject({ paymentStatus: 'paid', amountOwedCents: 1200 });
+    ctx.clock.advance(2 * DAY + 3 * HOUR);
+    const r = await call(ctx, 'POST', `/v1/events/${eventId}/settlement/finalize`, { user: 'host', body: { courtCostCents: 22000, shuttleCount: 0, shuttleUnitCostCents: 0 } });
+    expect(r.body.settlement.perPlayerCents).toBe(2000);
+    const pName = (await call(ctx, 'GET', '/v1/me', { user: p })).body.displayName;
+    expect(r.body.warnings).toEqual([`${pName} already paid $12.00; the new share is $20.00.`]);
+    const rows = () => detail(ctx, eventId, 'host').then((d) => Object.fromEntries((d.roster as Signup[]).map((s) => [s.userId, s])));
+    expect((await rows())[p]).toMatchObject({ paymentStatus: 'paid', amountOwedCents: 1200 }); // no automatic reset
+    const unpaid = await call(ctx, 'PATCH', `/v1/events/${eventId}/signups/${p}`, { user: 'host', body: { paymentStatus: 'unpaid' } });
+    expect(unpaid.body.signup).toMatchObject({ paymentStatus: 'unpaid', amountOwedCents: 2000 });
+    expect(unpaid.body.signup.paidAt).toBeUndefined();
+    const paidAgain = await call(ctx, 'PATCH', `/v1/events/${eventId}/signups/${p}`, { user: 'host', body: { paymentStatus: 'paid' } });
+    expect(paidAgain.body.signup).toMatchObject({ paymentStatus: 'paid', amountOwedCents: 2000, paidAt: expect.any(String) });
+    expect((await call(ctx, 'GET', '/v1/me/money', { user: p })).body.owed.find((o: { eventId: string }) => o.eventId === eventId)).toMatchObject({ amountOwedCents: 2000, paymentStatus: 'paid', settledPerPlayerCents: 2000 });
   });
 
   it('validates settlement input', async () => {
@@ -275,5 +313,40 @@ describe('settle after', () => {
     const [other] = await users(ctx, 'o', 1);
     await join(ctx, eventId, other!).catch(() => undefined);
     expect((await call(ctx, 'GET', `/v1/events/${eventId}/settlement`, { user: other })).status).toBe(403);
+  });
+});
+
+describe('late cancels on the host roster', () => {
+  it('the host sees who left late (and anyone charged) so they can be included at settlement; players do not', async () => {
+    const { eventId, players } = await fillEvent(ctx, 'host', 12, 4, { cancelDeadlineHours: 24 });
+    const early = players[0]!;
+    const late = players[1]!;
+    await call(ctx, 'DELETE', `/v1/events/${eventId}/signups/me`, { user: early }); // before the deadline: just gone
+    ctx.clock.advance(DAY + 2 * HOUR);
+    await call(ctx, 'DELETE', `/v1/events/${eventId}/signups/me`, { user: late });
+    const hostView = await detail(ctx, eventId, 'host');
+    const ids = hostView.roster.map((s) => s.userId);
+    expect(ids).not.toContain(early);
+    expect(ids).toContain(late);
+    expect(ids.indexOf(late)).toBe(ids.length - 1); // appended after the active roster
+    expect(hostView.roster.find((s) => s.userId === late)).toMatchObject({ status: 'cancelled', lateCancel: true });
+    expect(hostView.event.confirmedCount).toBe(3);
+    const playerView = await detail(ctx, eventId, players[2]!);
+    expect(playerView.roster.map((s) => s.userId)).not.toContain(late);
+    const pub = await call(ctx, 'GET', `/v1/events/${eventId}`, { user: players[2] });
+    expect(pub.body.roster.every((s: { status: string }) => s.status === 'confirmed' || s.status === 'waitlisted')).toBe(true);
+
+    ctx.clock.advance(DAY + 2 * HOUR);
+    const r = await call(ctx, 'POST', `/v1/events/${eventId}/settlement/finalize`, {
+      user: 'host', body: { ...costs, includeLateCancels: [late] },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.settlement.payerCount).toBe(4); // host + 2 remaining players + the late canceller
+    const after = await detail(ctx, eventId, 'host');
+    expect(after.roster.find((s) => s.userId === late)).toMatchObject({ status: 'cancelled', amountOwedCents: 3120, paymentStatus: 'unpaid' });
+    const paid = await call(ctx, 'PATCH', `/v1/events/${eventId}/signups/${late}`, { user: 'host', body: { paymentStatus: 'paid' } });
+    expect(paid.body.signup.paymentStatus).toBe('paid');
+    const money = await call(ctx, 'GET', '/v1/me/money', { user: 'host' });
+    expect(money.body.owedToMe.find((o: { eventId: string }) => o.eventId === eventId)).toMatchObject({ paidCount: 1, collectedCents: 3120, unpaidCount: 2 });
   });
 });

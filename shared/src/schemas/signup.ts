@@ -61,12 +61,19 @@ export type AddSignupInput = z.infer<typeof AddSignupInput>;
 export const JoinResult = z.object({ signup: Signup, position: z.number().int().min(1).optional() });
 export type JoinResult = z.infer<typeof JoinResult>;
 
+/** Machine-readable reason why the viewer cannot join; clients localise from this, not from the text. */
+export const CannotJoinCode = z.enum(['already_signed_up', 'removed', 'event_not_open', 'signup_not_open_yet', 'signup_window_closed']);
+export type CannotJoinCode = z.infer<typeof CannotJoinCode>;
+
 export const EventMe = z.object({
   isHost: z.boolean(),
+  /** The viewer's own signup, including cancelled or removed rows so clients can explain the state. */
   signup: Signup.optional(),
   /** 1-based waitlist position when waitlisted. */
   position: z.number().int().min(1).optional(),
   canJoin: z.boolean(),
+  cannotJoinCode: CannotJoinCode.optional(),
+  /** English fallback text; prefer cannotJoinCode. */
   cannotJoinReason: z.string().optional(),
 });
 export type EventMe = z.infer<typeof EventMe>;

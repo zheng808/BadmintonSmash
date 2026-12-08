@@ -126,13 +126,14 @@ export default function ProfileScreen() {
 
   const isGuest = !!me.data && isGuestProfile(me.data);
 
-  // A guest who signs out loses the device secret, i.e. the account. Say so first.
-  const onSignOut = async () => {
+  // A guest who signs out loses the device secret, i.e. the account. Say so first, then land on the signed-out Home.
+  const onSignOut = async (title: string = t.auth.signOut) => {
     if (isGuest) {
-      const ok = await dialog.confirm({ title: t.auth.signOut, message: t.guest.signOutWarning, confirmLabel: t.auth.signOut, destructive: true });
+      const ok = await dialog.confirm({ title, message: t.guest.signOutWarning, confirmLabel: t.auth.signOut, destructive: true });
       if (!ok) return;
     }
     await signOut();
+    router.replace('/');
   };
 
   const p = me.data;
@@ -231,6 +232,10 @@ export default function ProfileScreen() {
           }}
         />
       ) : null}
+
+      <Card style={styles.group}>
+        <ListRow leading="swap-horizontal-outline" title={t.profile.switchIdentity} subtitle={t.profile.switchHint} chevron onPress={() => void onSignOut(t.profile.switchIdentity)} />
+      </Card>
 
       <View style={styles.bottom}>
         <Button title={t.auth.signOut} variant="ghost" icon="log-out-outline" onPress={() => void onSignOut()} />

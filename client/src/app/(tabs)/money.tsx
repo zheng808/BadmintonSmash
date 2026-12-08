@@ -36,6 +36,10 @@ function OwedCard({ item }: { item: OwedItem }) {
       void qc.invalidateQueries({ queryKey: keys.event(item.eventId) });
     },
   });
+  const mismatch =
+    item.settledPerPlayerCents !== undefined && item.paymentStatus === 'paid' && item.amountOwedCents !== item.settledPerPlayerCents
+      ? t.event.paidMismatch(formatCents(item.amountOwedCents, item.currency), formatCents(item.settledPerPlayerCents, item.currency))
+      : undefined;
   const pill =
     item.paymentStatus === 'paid' ? (
       <Pill label={t.event.paid} variant="paid" />
@@ -63,6 +67,11 @@ function OwedCard({ item }: { item: OwedItem }) {
         </AppText>
       </View>
       {pill}
+      {mismatch ? (
+        <AppText variant="caption" color="warning">
+          {mismatch}
+        </AppText>
+      ) : null}
       {item.paymentStatus === 'unpaid' ? (
         <>
           <PaymentHandlesList handles={item.paymentHandles} />

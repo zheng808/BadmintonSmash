@@ -4,6 +4,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 
 import { useAddSignup, useEvent, useHostUpdateSignup, useRemoveSignup } from '@/api/hooks';
 import { Avatar } from '@/components/Avatar';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { LevelChip } from '@/components/LevelChip';
 import { Banner, Button, Card, Check, Chip, Spinner } from '@/components/ui';
 import { useLocale, useT } from '@/i18n';
@@ -18,6 +19,7 @@ function isFull(s: Signup | SignupPublic): s is Signup {
 export function RosterPage() {
   const t = useT();
   const locale = useLocale();
+  const confirm = useConfirm();
   const { id = '' } = useParams();
   const q = useEvent(id);
   const hostUpdate = useHostUpdateSignup(id);
@@ -31,6 +33,8 @@ export function RosterPage() {
   const { event, roster } = q.data.detail;
   const full = roster.filter(isFull);
   const { confirmed, waitlisted } = splitRoster(full);
+  // Hosts see leavers who left after the cancel deadline or who still owe a share; early cancels stay out of this list.
+  const lateCancels = full.filter((s) => (s.status === 'cancelled' || s.status === 'removed') && (s.lateCancel || s.amountOwedCents !== undefined)).sort((a, b) => a.seq - b.seq);
   const settled = event.settlement !== undefined || event.fee.mode === 'fixed';
   const started = Date.parse(event.startsAt) <= Date.now();
   const collected = full.filter((s) => s.paymentStatus === 'paid' && s.userId !== event.hostId).reduce((a, s) => a + (s.amountOwedCents ?? 0), 0);
@@ -44,7 +48,9 @@ export function RosterPage() {
     add.mutate({ email: addr }, { onSuccess: () => setEmail('') });
   };
 
-  const row = (s: Signup, i: number, waitlist: boolean) => (
+  const row = (s: Signup, i: number, waitlist: boolean) => {
+    const active = s.status === 'confirmed' || s.status === 'waitlisted';
+    return (
     <div className="card" key={s.userId}>
       <div className="row between">
         <span className="title row nowrap">
@@ -54,15 +60,19 @@ export function RosterPage() {
         <span className="row">
           {s.lateCancel ? <Chip tone="warn">{t.roster.lateCancel}</Chip> : null}
           {s.claimedPaidAt && s.paymentStatus === 'unpaid' ? <Chip tone="primary">{t.roster.claimed}</Chip> : null}
-          <Button
-            variant="danger"
-            small
-            loading={remove.isPending && remove.variables?.userId === s.userId}
-            onClick={() => {
-              if (window.confirm(t.roster.removeConfirm(s.displayName))) remove.mutate({ userId: s.userId });
-            }}>
-            {t.roster.remove}
-          </Button>
+          {active ? (
+            <Button
+              variant="danger"
+              small
+              loading={remove.isPending && remove.variables?.userId === s.userId}
+              onClick={() => {
+                void confirm({ title: t.roster.remove, body: t.roster.removeConfirm(s.displayName), confirmLabel: t.roster.remove, danger: true }).then((r) => {
+                  if (r.ok) remove.mutate({ userId: s.userId });
+                });
+              }}>
+              {t.roster.remove}
+            </Button>
+          ) : null}
         </span>
       </div>
       <div className="muted small">
@@ -73,7 +83,7 @@ export function RosterPage() {
       </div>
       {!waitlist ? (
         <div className="row between">
-          {started ? (
+          {started && s.status === 'confirmed' ? (
             <Check label={s.attended === false ? t.roster.noShow : t.roster.attended} checked={s.attended !== false} onChange={(v) => hostUpdate.mutate({ userId: s.userId, input: { attended: v } })} />
           ) : (
             <span />
@@ -99,7 +109,8 @@ export function RosterPage() {
         </div>
       ) : null}
     </div>
-  );
+    );
+  };
 
   return (
     <>
@@ -122,6 +133,13 @@ export function RosterPage() {
         <>
           <h2>{t.event.waitlist}</h2>
           {waitlisted.map((s, i) => row(s, i, true))}
+        </>
+      ) : null}
+      {lateCancels.length > 0 ? (
+        <>
+          <h2>{t.roster.lateCancels}</h2>
+          <p className="muted small">{t.roster.lateCancelsHint}</p>
+          {lateCancels.map((s, i) => row(s, i, false))}
         </>
       ) : null}
     </>

@@ -152,6 +152,9 @@ h3 { font-size: 16px; line-height: 26px; font-weight: 600; }
 .input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
 .input.invalid { border-color: var(--danger); }
 textarea.input { min-height: 96px; resize: vertical; }
+/* iOS Safari sizes native date/time inputs by their own content and centres the value, so they stick out past the card; drop the native box and let them follow the field width like any other input. */
+input.input[type='datetime-local'], input.input[type='date'], input.input[type='time'] { display: block; -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; box-sizing: border-box; height: 48px; text-align: left; }
+input.input::-webkit-date-and-time-value { text-align: left; margin: 0; }
 .check { display: flex; align-items: center; gap: 12px; min-height: var(--tap); cursor: pointer; }
 .check input { width: 20px; height: 20px; accent-color: var(--primary); }
 .seg { display: flex; padding: 4px; gap: 4px; border-radius: var(--r-md); background: var(--surface-alt); }
@@ -198,9 +201,15 @@ textarea.input { min-height: 96px; resize: vertical; }
 
 /* ---------- sticky action bar ---------- */
 .sticky-bar { position: sticky; bottom: 0; z-index: 15; display: flex; align-items: center; gap: 12px; margin: 8px calc(-1 * var(--gutter)) calc(-1 * var(--gutter)); padding: 12px var(--gutter); padding-bottom: calc(12px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); box-shadow: var(--shadow-bar); }
-.sticky-bar .helper { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; color: var(--text-2); }
+/* The helper never collapses below a readable width: when the actions do not fit beside it (two buttons on a phone), they drop onto their own line instead of squeezing the text to one character per line. */
+.sticky-bar { flex-wrap: wrap; }
+.sticky-bar .helper { flex: 9999 1 160px; min-width: 0; font-size: 14px; line-height: 20px; color: var(--text-2); }
+.sticky-bar .actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; max-width: 100%; }
+.sticky-bar .actions .btn.compact { padding: 0 14px; flex-shrink: 1; white-space: normal; }
 .sticky-bar .helper strong { display: block; color: var(--text); font-size: 16px; line-height: 24px; }
 .sticky-bar .btn { flex: 0 0 auto; min-width: 140px; }
+/* A single action with a long label (settle: "Finalise and notify players") wraps under the helper on a phone; there it fills the row instead of sitting off-centre at the left. Beside the helper it keeps its own width. */
+.sticky-bar > .btn { flex: 1 0 auto; max-width: 100%; white-space: normal; }
 @media (min-width: 900px) { .sticky-bar { margin-left: 0; margin-right: 0; border-radius: var(--r-lg); border: 1px solid var(--border); bottom: 16px; } }
 
 /* ---------- feedback ---------- */
@@ -247,6 +256,8 @@ textarea.input { min-height: 96px; resize: vertical; }
 
 /* ---------- overflow guards (share page, long venue names/addresses, URLs) ---------- */
 .container > *, .stack > *, .card, .card > * { min-width: 0; max-width: 100%; }
+/* The action bar bleeds to the screen edges with negative margins, so it is wider than its parent on phones; capped at 100% it sat shifted left and stopped short of the right edge. */
+.container > .sticky-bar, .stack > .sticky-bar { max-width: none; }
 .card, .event-main, .icon-row > div, .sticky-bar .helper, .banner { overflow-wrap: anywhere; word-break: break-word; }
 pre.preview { margin: 0; padding: 12px; border-radius: var(--r-sm); background: var(--surface-alt); font: inherit; font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .row > .btn { max-width: 100%; white-space: normal; }

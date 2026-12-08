@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { useResponsive } from '@/hooks/use-responsive';
 import { useTheme } from '@/hooks/use-theme';
@@ -28,7 +29,9 @@ export function Screen({ children, scroll = true, padded = true, refreshing, onR
   if (!scroll) {
     return (
       <View style={[styles.root, { backgroundColor: theme.bg }]}>
-        <View style={[styles.column, styles.fill, padded && { paddingHorizontal: gutter }, style]}>{children}</View>
+        <View style={[styles.column, styles.fill, padded && { paddingHorizontal: gutter }, style]}>
+          <ErrorBoundary>{children}</ErrorBoundary>
+        </View>
       </View>
     );
   }
@@ -38,7 +41,9 @@ export function Screen({ children, scroll = true, padded = true, refreshing, onR
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={theme.primary} /> : undefined}>
-        <View style={[styles.column, padded && { padding: gutter, gap: Spacing.x4 }, { paddingBottom }, style]}>{children}</View>
+        <View style={[styles.column, padded && { padding: gutter, gap: Spacing.x4 }, { paddingBottom }, style]}>
+          <ErrorBoundary>{children}</ErrorBoundary>
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );

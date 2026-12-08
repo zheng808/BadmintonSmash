@@ -173,7 +173,14 @@ export default function EventDetailScreen() {
   })();
   const spotsHelper = left > 0 ? t.event.spotsHelper(left) : event.waitlistCount > 0 ? t.share.full(event.waitlistCount) : t.event.full;
   const joinLabel = evaluation.wouldWaitlist ? t.event.joinWaitlist : t.event.join;
-  const cannotJoinReason = me.cannotJoinReason ?? (evaluation.reason ? JOIN_REASON_TEXT[evaluation.reason] : undefined);
+  const cannotJoinReason = me.cannotJoinCode ? t.event.cannotJoin[me.cannotJoinCode] : me.cannotJoinReason ?? (evaluation.reason ? JOIN_REASON_TEXT[evaluation.reason] : undefined);
+  const removed = me.cannotJoinCode === 'removed' || mine?.status === 'removed';
+  const cancelled = event.status === 'cancelled';
+  const settledShare = event.settledPerPlayerCents;
+  const mismatch = (s: { paymentStatus?: string; amountOwedCents?: number }) =>
+    settledShare !== undefined && s.paymentStatus === 'paid' && s.amountOwedCents !== undefined && s.amountOwedCents !== settledShare
+      ? t.event.paidMismatch(formatCents(s.amountOwedCents, currency), formatCents(settledShare, currency))
+      : undefined;
 
   const rosterText = () =>
     buildRosterText({
@@ -217,12 +224,31 @@ export default function EventDetailScreen() {
     if (ok) leave.mutate();
   };
 
+  /** Every host action: pending state on the sheet, toast on success, the API message on failure. */
+  const runAction = (vars: Parameters<typeof action.mutate>[0], onDone?: () => void) =>
+    action.mutate(vars, {
+      onSuccess: () => {
+        dialog.toast(t.event.actionDone);
+        onDone?.();
+      },
+      onError: (e) => dialog.toast(errorMessage(e)),
+    });
+
   const onCancelEvent = async () => {
     setSheet(false);
     const ok = await dialog.confirm({ title: t.event.cancel, message: t.event.cancelConfirm, confirmLabel: t.event.cancel, destructive: true });
     if (!ok) return;
     const reason = await dialog.prompt({ title: t.event.cancelReason, confirmLabel: t.common.confirm });
-    action.mutate({ action: 'cancel', body: { reason: reason?.trim() || undefined } });
+    action.mutate(
+      { action: 'cancel', body: { reason: reason?.trim() || undefined } },
+      {
+        onSuccess: () => {
+          dialog.toast(t.event.cancelledToast);
+          router.replace('/');
+        },
+        onError: (e) => dialog.toast(errorMessage(e)),
+      },
+    );
   };
 
   const onShare = async () => {
@@ -245,19 +271,22 @@ export default function EventDetailScreen() {
     fn();
   };
   const hostOptions: Array<{ icon: IconName; label: string; onPress: () => void; destructive?: boolean }> = [
-    ...(event.status === 'draft' ? [{ icon: 'checkmark-circle-outline' as IconName, label: t.event.publish, onPress: hostAction(() => action.mutate({ action: 'publish' })) }] : []),
+    ...(event.status === 'draft' ? [{ icon: 'checkmark-circle-outline' as IconName, label: t.event.publish, onPress: hostAction(() => runAction({ action: 'publish' })) }] : []),
     { icon: 'create-outline', label: t.event.edit, onPress: hostAction(() => router.push({ pathname: '/e/[id]/edit', params: { id: event.eventId } })) },
-    ...(event.status === 'open' ? [{ icon: 'lock-closed-outline' as IconName, label: t.event.closeSignups, onPress: hostAction(() => action.mutate({ action: 'close' })) }] : []),
-    ...(event.status === 'closed' && !started ? [{ icon: 'lock-open-outline' as IconName, label: t.event.reopenSignups, onPress: hostAction(() => action.mutate({ action: 'reopen' })) }] : []),
+    ...(event.status === 'open' ? [{ icon: 'lock-closed-outline' as IconName, label: t.event.closeSignups, onPress: hostAction(() => runAction({ action: 'close' })) }] : []),
+    ...(event.status === 'closed' && !started ? [{ icon: 'lock-open-outline' as IconName, label: t.event.reopenSignups, onPress: hostAction(() => runAction({ action: 'reopen' })) }] : []),
     { icon: 'people-outline', label: t.event.rosterManage, onPress: hostAction(() => router.push({ pathname: '/e/[id]/roster', params: { id: event.eventId } })) },
     ...(canSettle ? [{ icon: 'calculator-outline' as IconName, label: settlementDone ? t.settle.refinalize : t.event.settle, onPress: hostAction(() => router.push({ pathname: '/e/[id]/settle', params: { id: event.eventId } })) }] : []),
-    ...((event.status === 'open' || event.status === 'closed') && started ? [{ icon: 'checkmark-circle-outline' as IconName, label: t.event.complete, onPress: hostAction(() => action.mutate({ action: 'complete' })) }] : []),
+    ...((event.status === 'open' || event.status === 'closed') && started ? [{ icon: 'checkmark-circle-outline' as IconName, label: t.event.complete, onPress: hostAction(() => runAction({ action: 'complete' })) }] : []),
     { icon: 'duplicate-outline', label: t.event.duplicate, onPress: hostAction(() => router.push({ pathname: '/events/new', params: { duplicateOf: event.eventId } })) },
     { icon: 'share-social-outline', label: t.event.shareRosterShort, onPress: hostAction(() => router.push({ pathname: '/e/[id]/share', params: { id: event.eventId } })) },
     ...(event.status !== 'cancelled' && event.status !== 'completed' ? [{ icon: 'ban-outline' as IconName, label: t.event.cancel, onPress: () => void onCancelEvent(), destructive: true }] : []),
   ];
 
   const stickyBar = (() => {
+    if (cancelled && !me.isHost) {
+      return <StickyActionBar helper={t.event.status.cancelled} caption={feeText} />;
+    }
     if (publicView) {
       return (
         <StickyActionBar helper={spotsHelper} caption={evaluation.canJoin ? undefined : cannotJoinReason}>
@@ -290,6 +319,10 @@ export default function EventDetailScreen() {
           <Button title={Platform.OS === 'web' ? t.event.copyRoster : t.event.shareRosterShort} icon={Platform.OS === 'web' ? 'copy-outline' : 'share-outline'} onPress={() => void onCopyRoster()} fullWidth />
         </StickyActionBar>
       );
+    }
+    // A removed player cannot re-join (API 409): show the reason instead of a button.
+    if (removed && !me.canJoin) {
+      return <StickyActionBar helper={cannotJoinReason ?? t.event.closedHelper} caption={feeText} />;
     }
     const helper = !me.canJoin ? cannotJoinReason ?? t.event.closedHelper : evaluation.wouldWaitlist ? t.event.fullHelper : spotsHelper;
     return (
@@ -360,6 +393,7 @@ export default function EventDetailScreen() {
       <Screen bottomInset={StickyBarHeight}>
         {actionError ? <ErrorBanner message={errorMessage(actionError)} /> : null}
         {guestError ? <ErrorBanner message={guestError} /> : null}
+        {cancelled ? <ErrorBanner message={t.event.cancelledBanner} /> : null}
 
         <View style={styles.hero}>
           <View style={styles.pillRow}>
@@ -367,6 +401,7 @@ export default function EventDetailScreen() {
             {mine?.status === 'confirmed' ? <Pill label={t.event.youAreIn} variant="confirmed" icon="checkmark-circle-outline" /> : null}
             {mine?.status === 'waitlisted' && me.position ? <Pill label={t.event.youAreWaitlisted(me.position)} variant="waitlist" /> : null}
             <LevelChip level={event.level} />
+            {me.isHost ? <Pill label={event.visibility === 'public' ? t.event.visibilityPublicPill : t.event.visibilityLinkPill} variant={event.visibility === 'public' ? 'confirmed' : 'neutral'} small /> : null}
           </View>
           <AppText variant="display">{event.title}</AppText>
           <View style={styles.iconRow}>
@@ -408,6 +443,7 @@ export default function EventDetailScreen() {
                     {t.event.youOwe(formatCents(mine.amountOwedCents, currency))}
                   </AppText>
                 ) : null}
+                {mismatch(mine) ? <AppText variant="caption" color="warning">{mismatch(mine)}</AppText> : null}
                 {mine.paymentStatus === 'paid' ? (
                   <Pill label={t.event.paid} variant="paid" icon="checkmark-circle" />
                 ) : mine.paymentStatus === 'waived' ? (
@@ -428,7 +464,7 @@ export default function EventDetailScreen() {
           </Card>
         ) : null}
 
-        {publicView ? (
+        {publicView && !cancelled ? (
           <Card>
             <AppText variant="heading">{t.guest.title}</AppText>
             <AppText variant="secondary">{t.guest.hint}</AppText>
@@ -456,9 +492,10 @@ export default function EventDetailScreen() {
                     divider={i > 0}
                     leading={<Avatar userId={s.userId} name={s.displayName} size={36} />}
                     title={s.displayName}
-                    subtitle={s.status === 'cancelled' ? t.roster.lateCancel : undefined}
+                    subtitle={mismatch(s) ?? (s.status === 'cancelled' ? t.roster.lateCancel : undefined)}
                     trailing={
                       <View style={styles.payTrailing}>
+                        {mismatch(s) ? <Button title={t.event.revertPaid} variant="ghostDestructive" size="sm" onPress={() => setPayment(s, 'unpaid')} /> : null}
                         {s.amountOwedCents !== undefined ? (
                           <AppText variant="bodyStrong" tabular>
                             {formatCents(s.amountOwedCents, currency)}

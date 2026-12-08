@@ -8,9 +8,10 @@ import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 /** Collapsible form section ("高级选项"), collapsed by default. */
-export function Disclosure({ title, hint, defaultOpen = false, children }: { title: string; hint?: string; defaultOpen?: boolean; children: ReactNode }) {
+export function Disclosure({ title, hint, defaultOpen = false, forceOpen = false, children }: { title: string; hint?: string; defaultOpen?: boolean; /** Keeps the section open, e.g. while a field inside has an error. */ forceOpen?: boolean; children: ReactNode }) {
   const theme = useTheme();
-  const [open, setOpen] = useState(defaultOpen);
+  const [opened, setOpen] = useState(defaultOpen);
+  const open = opened || forceOpen;
   return (
     <View style={styles.wrap}>
       <Tappable onPress={() => setOpen((v) => !v)} accessibilityLabel={title} accessibilityState={{ expanded: open }} pressScale={false} style={[styles.head, { backgroundColor: theme.surfaceAlt }]}>

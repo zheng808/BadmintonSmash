@@ -58,3 +58,13 @@ describe('roster helpers', () => {
     expect(waitlistPosition(roster, 'nobody')).toBeUndefined();
   });
 });
+
+describe('time formatting never throws', () => {
+  it('falls back to UTC for a half-typed time zone', async () => {
+    const { formatEventRange, formatDateTime, safeTimeZone } = await import('../src/time');
+    expect(safeTimeZone('Americ')).toBe('UTC');
+    expect(safeTimeZone('America/Vancouver')).toBe('America/Vancouver');
+    expect(() => formatEventRange('2026-12-04T03:00:00Z', '2026-12-04T05:00:00Z', 'Americ')).not.toThrow();
+    expect(() => formatDateTime('2026-12-04T03:00:00Z', '')).not.toThrow();
+  });
+});

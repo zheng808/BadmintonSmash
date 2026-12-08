@@ -1,12 +1,13 @@
-import type { EventDetail, EventPublic, Signup, SignupPublic } from '@badmintonsmash/shared';
+import type { CancelEventInput, EventDetail, EventPublic, Signup, SignupPublic } from '@badmintonsmash/shared';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { useEvent, useEventAction, useJoin, useLeave, useUpdateMySignup, type EventAction } from '@/api/hooks';
 import { useSession } from '@/auth/session';
 import { Avatar } from '@/components/Avatar';
+import { useConfirm } from '@/components/ConfirmDialog';
 import { useGuestJoin } from '@/auth/useGuestJoin';
-import { StatusChip } from '@/components/EventCard';
+import { StatusChip, VisibilityChip } from '@/components/EventCard';
 import { GuestJoinBar, GuestJoinCard } from '@/components/GuestJoin';
 import { IconCalendar, IconPin, IconShuttle } from '@/components/Icons';
 import { LevelChip } from '@/components/LevelChip';
@@ -27,7 +28,7 @@ function isHostView(s: Signup | SignupPublic): s is Signup {
   return 'partySize' in s;
 }
 
-function Header({ event }: { event: EventPublic }) {
+function Header({ event, host }: { event: EventPublic; host?: boolean }) {
   const t = useT();
   const locale = useLocale();
   const link = mapsLink(event.venue);
@@ -38,6 +39,7 @@ function Header({ event }: { event: EventPublic }) {
       <div className="row">
         <LevelChip level={event.level} />
         <StatusChip status={event.status} />
+        {host ? <VisibilityChip visibility={event.visibility} /> : null}
       </div>
       <h1 className="t-display">{event.title}</h1>
       <div className="icon-row">
@@ -165,11 +167,12 @@ function useCancelSignup(detail: EventDetail) {
   const t = useT();
   const { event } = detail;
   const leave = useLeave(event.eventId);
+  const confirm = useConfirm();
   const canCancel = event.status === 'open' || event.status === 'closed';
   const late = event.cancelDeadlineHours !== undefined && Date.now() > Date.parse(event.startsAt) - event.cancelDeadlineHours * 3_600_000;
-  const cancel = () => {
-    const text = late && event.cancelDeadlineHours !== undefined ? `${t.event.leaveConfirm}\n\n${t.event.leaveLate(event.cancelDeadlineHours)}` : t.event.leaveConfirm;
-    if (window.confirm(text)) leave.mutate();
+  const cancel = async () => {
+    const r = await confirm({ title: t.event.leave, body: late && event.cancelDeadlineHours !== undefined ? `${t.event.leaveConfirm} ${t.event.leaveLate(event.cancelDeadlineHours)}` : t.event.leaveConfirm, confirmLabel: t.event.leave, danger: true });
+    if (r.ok) leave.mutate();
   };
   return { cancel, pending: leave.isPending, error: leave.error, canCancel };
 }
@@ -185,8 +188,20 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
   const active = me.signup && (me.signup.status === 'confirmed' || me.signup.status === 'waitlisted');
   const err = updateMine.error ?? leave.error;
   const owed = me.signup?.amountOwedCents;
-  const collecting = collectsPayments(event);
+  // A cancelled session asks nobody for money (the API drops unpaid shares; a paid row only matters to the host for refunds).
+  const collecting = collectsPayments(event) && event.status !== 'cancelled';
   const cents = me.signup ? expectedCents(event, me.signup) : undefined;
+  // Paid at the estimate stage and the final share differs: show both, nothing is reset.
+  const share = event.settledPerPlayerCents;
+  const prepaidMismatch = me.signup !== undefined && payState(me.signup) === 'paid' && owed !== undefined && share !== undefined && owed !== share;
+  const refusal = (() => {
+    const code = me.cannotJoinCode;
+    if (code === 'removed' || me.signup?.status === 'removed') return t.event.removedByHost;
+    if (code === 'signup_not_open_yet') return t.event.signupNotOpenYet;
+    if (code === 'signup_window_closed') return t.event.signupWindowClosed;
+    if (code === 'event_not_open') return t.event.cannotJoin;
+    return me.cannotJoinReason ?? t.event.cannotJoin;
+  })();
   if (!active && me.canJoin) return null;
   return (
     <Card>
@@ -201,7 +216,13 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
         <>
           {collecting && cents !== undefined ? (
             <div className="row between">
-              <span className="title">{owed !== undefined ? t.event.owe(formatCents(owed, event.fee.currency, locale)) : t.event.feeEstimate(formatCents(cents, event.fee.currency, locale))}</span>
+              <span className="title">
+                {prepaidMismatch && owed !== undefined && share !== undefined
+                  ? t.event.paidVsShare(formatCents(owed, event.fee.currency, locale), formatCents(share, event.fee.currency, locale))
+                  : owed !== undefined
+                    ? t.event.owe(formatCents(owed, event.fee.currency, locale))
+                    : t.event.feeEstimate(formatCents(cents, event.fee.currency, locale))}
+              </span>
               <PayPill state={payState(me.signup)} />
             </div>
           ) : null}
@@ -221,7 +242,7 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
           </Field>
           {leave.canCancel ? (
             <>
-              <Button variant="danger" block loading={leave.pending} onClick={leave.cancel}>
+              <Button variant="danger" block loading={leave.pending} onClick={() => void leave.cancel()}>
                 {t.event.leave}
               </Button>
               <div className="caption muted">{t.event.leaveHint}</div>
@@ -229,7 +250,7 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
           ) : null}
         </>
       ) : (
-        <Banner>{me.cannotJoinReason ?? t.event.cannotJoin}</Banner>
+        <Banner>{refusal}</Banner>
       )}
     </Card>
   );
@@ -300,14 +321,16 @@ function ActionBar({ detail }: { detail: EventDetail }) {
   if (active && me.signup) {
     return (
       <StickyBar title={me.signup.status === 'confirmed' ? t.event.youAreIn : t.event.youAreWaitlisted(me.position ?? 1)} helper={cancelSignup.error ? errorMessage(cancelSignup.error) : counts}>
-        {cancelSignup.canCancel ? (
-          <Button variant="ghost" className="danger-text compact" loading={cancelSignup.pending} onClick={cancelSignup.cancel}>
-            {t.event.leave}
+        <div className="actions">
+          {cancelSignup.canCancel ? (
+            <Button variant="ghost" className="danger-text compact" loading={cancelSignup.pending} onClick={() => void cancelSignup.cancel()}>
+              {t.event.leave}
+            </Button>
+          ) : null}
+          <Button variant="tonal" className="compact" onClick={() => void share()}>
+            {canNativeShare ? t.event.shareAction : t.event.shareRoster}
           </Button>
-        ) : null}
-        <Button variant="tonal" className="compact" onClick={() => void share()}>
-          {canNativeShare ? t.event.shareAction : t.event.shareRoster}
-        </Button>
+        </div>
       </StickyBar>
     );
   }
@@ -324,18 +347,47 @@ function ActionBar({ detail }: { detail: EventDetail }) {
 
 function HostTools({ detail }: { detail: EventDetail }) {
   const t = useT();
-  const { event } = detail;
+  const { event, me } = detail;
   const act = useEventAction(event.eventId);
-  const run = (action: EventAction, confirmText?: string) => {
-    if (confirmText && !window.confirm(confirmText)) return;
-    const body = action === 'cancel' ? { reason: window.prompt(t.event.cancelReason) ?? undefined } : undefined;
-    act.mutate({ action, body });
+  const join = useJoin(event.eventId);
+  const confirm = useConfirm();
+  const toast = useToast();
+  const navigate = useNavigate();
+  // Every host action: in-app confirm where it matters, spinner while pending, toast on success, the API message on failure.
+  const run = async (action: EventAction) => {
+    let body: CancelEventInput | undefined;
+    if (action === 'complete') {
+      const r = await confirm({ title: t.event.actions.complete, body: t.event.completeConfirm, confirmLabel: t.event.actions.complete });
+      if (!r.ok) return;
+    }
+    if (action === 'cancel') {
+      const r = await confirm({ title: t.event.actions.cancel, body: t.event.cancelConfirm, confirmLabel: t.event.actions.cancel, danger: true, input: { label: t.event.cancelReason, maxLength: 200 } });
+      if (!r.ok) return;
+      body = r.value ? { reason: r.value } : {};
+    }
+    act.mutate(
+      { action, body },
+      {
+        onSuccess: () => {
+          if (action === 'cancel') {
+            toast(t.event.cancelledToast);
+            navigate('/', { replace: true });
+          } else {
+            toast(t.common.done);
+          }
+        },
+      },
+    );
   };
   const s = event.status;
+  // A host who created the session without playing (or removed themselves) can still take a spot.
+  const onRoster = me.signup?.status === 'confirmed' || me.signup?.status === 'waitlisted';
+  const canJoinSelf = !onRoster && (s === 'open' || s === 'closed');
   return (
     <Card>
       <h2>{t.event.hostTools}</h2>
       {act.error ? <Banner tone="error">{errorMessage(act.error)}</Banner> : null}
+      {join.error ? <Banner tone="error">{errorMessage(join.error)}</Banner> : null}
       <div className="row">
         {s !== 'cancelled' && s !== 'completed' ? (
           <Link to={`/e/${event.eventId}/edit`} className="btn secondary sm">
@@ -356,27 +408,32 @@ function HostTools({ detail }: { detail: EventDetail }) {
       </div>
       <div className="row">
         {s === 'draft' ? (
-          <Button small loading={act.isPending} onClick={() => run('publish')}>
+          <Button small loading={act.isPending} onClick={() => void run('publish')}>
             {t.event.actions.publish}
           </Button>
         ) : null}
+        {canJoinSelf ? (
+          <Button small loading={join.isPending} onClick={() => join.mutate({})}>
+            {t.event.actions.joinSelf}
+          </Button>
+        ) : null}
         {s === 'open' ? (
-          <Button variant="secondary" small loading={act.isPending} onClick={() => run('close')}>
+          <Button variant="secondary" small loading={act.isPending} onClick={() => void run('close')}>
             {t.event.actions.close}
           </Button>
         ) : null}
         {s === 'closed' ? (
-          <Button variant="secondary" small loading={act.isPending} onClick={() => run('reopen')}>
+          <Button variant="secondary" small loading={act.isPending} onClick={() => void run('reopen')}>
             {t.event.actions.reopen}
           </Button>
         ) : null}
-        {s === 'open' || s === 'closed' ? (
-          <Button variant="secondary" small loading={act.isPending} onClick={() => run('complete', t.event.completeConfirm)}>
+        {(s === 'open' || s === 'closed') && Date.parse(event.startsAt) <= Date.now() ? (
+          <Button variant="secondary" small loading={act.isPending} onClick={() => void run('complete')}>
             {t.event.actions.complete}
           </Button>
         ) : null}
         {s !== 'cancelled' && s !== 'completed' ? (
-          <Button variant="danger" small loading={act.isPending} onClick={() => run('cancel', t.event.cancelConfirm)}>
+          <Button variant="danger" small loading={act.isPending} onClick={() => void run('cancel')}>
             {t.event.actions.cancel}
           </Button>
         ) : null}
@@ -407,7 +464,7 @@ export function EventDetailPage() {
     <>
       {event.status === 'cancelled' ? <Banner tone="error">{t.event.cancelledBanner}</Banner> : null}
       {event.status === 'draft' ? <Banner>{t.event.draftBanner}</Banner> : null}
-      <Header event={event} />
+      <Header event={event} host={view.kind === 'detail' && view.detail.me.isHost} />
       {view.kind === 'detail' ? (
         <>
           {view.detail.me.isHost ? (
@@ -422,8 +479,8 @@ export function EventDetailPage() {
           <Roster roster={view.detail.roster} capacity={event.capacity} />
         </>
       ) : session.status !== 'signedIn' ? (
-        // ACC-12: a visitor joins with just a nickname; the account is created behind the scenes.
-        <PublicJoin event={event} copyLink={copyLink} />
+        // ACC-12: a visitor joins with just a nickname; the account is created behind the scenes. Nothing to join on a cancelled session.
+        event.status === 'cancelled' ? null : <PublicJoin event={event} copyLink={copyLink} />
       ) : (
         <Card>
           <p className="muted">{t.event.publicView}</p>

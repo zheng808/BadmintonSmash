@@ -10,8 +10,8 @@ import { useTheme } from '@/hooks/use-theme';
 interface StickyActionBarProps {
   /** Helper text on the left ("还有 3 个名额"), or any node. */
   helper?: string | ReactNode;
-  /** Usually one primary Button. */
-  children: ReactNode;
+  /** Usually one primary Button; omit for a status-only bar (e.g. a removed player). */
+  children?: ReactNode;
   /** Secondary caption under the helper. */
   caption?: string;
 }
@@ -42,7 +42,7 @@ export function StickyActionBar({ helper, caption, children }: StickyActionBarPr
             ) : null}
           </View>
         ) : null}
-        <View style={[styles.action, helper === undefined && styles.actionFull]}>{children}</View>
+        {children ? <View style={[styles.action, helper === undefined && styles.actionFull]}>{children}</View> : null}
       </View>
     </View>
   );

@@ -1,4 +1,6 @@
-/** Wall-clock <-> UTC conversion for an IANA time zone, using only Intl (no date library). */
+import { safeTimeZone } from '@badmintonsmash/shared';
+
+/** Wall-clock <-> UTC conversion for an IANA time zone, using only Intl (no date library). Zones are sanitised with safeTimeZone. */
 export interface WallTime {
   year: number;
   month: number; // 1-12
@@ -7,7 +9,8 @@ export interface WallTime {
   minute: number;
 }
 
-function partsIn(date: Date, timeZone: string) {
+function partsIn(date: Date, timeZoneInput: string) {
+  const timeZone = safeTimeZone(timeZoneInput);
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hourCycle: 'h23',

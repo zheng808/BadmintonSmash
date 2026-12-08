@@ -9,6 +9,7 @@ import { useEffect } from 'react';
 import { queryClient } from '@/api/query-client';
 import { SessionProvider, useSession } from '@/auth/session';
 import { DialogProvider } from '@/components/Dialog';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { FontFamily } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -72,6 +73,7 @@ function RootNavigator() {
         colors: { ...navTheme.colors, primary: theme.primary, background: theme.bg, card: theme.surface, text: theme.text, border: theme.border },
       }}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <ErrorBoundary>
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: theme.bg },
@@ -89,6 +91,7 @@ function RootNavigator() {
         <Stack.Screen name="attach-email" options={{ title: t.guest.attachTitle, presentation: 'modal' }} />
         <Stack.Screen name="+not-found" options={{ title: t.common.notFoundTitle }} />
       </Stack>
+      </ErrorBoundary>
     </ThemeProvider>
   );
 }

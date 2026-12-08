@@ -1,9 +1,11 @@
 import {
+  COMMON_TIMEZONES,
   CreateEventInput,
   Currency,
   UpdateEventInput,
   type CreateEventForm,
   type Event,
+  type EventDetail,
   type FeeMode,
   type Profile,
   type SkillLevel,
@@ -11,11 +13,13 @@ import {
   type Venue,
   type Visibility,
 } from '@badmintonsmash/shared';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { useCreateEvent, useUpdateEvent } from '@/api/hooks';
+import { api } from '@/api/client';
+import { useCreateEvent, useEvents, useUpdateEvent } from '@/api/hooks';
 import { useEnsureIdentity } from '@/auth/identity';
+import { useToast } from '@/components/Toast';
 import { VenuePicker } from '@/components/VenuePicker';
 import { Banner, Button, Card, Check, Collapsible, Field, Segmented } from '@/components/ui';
 import { useT } from '@/i18n';
@@ -47,6 +51,10 @@ interface FormState {
   draft: boolean;
 }
 
+const WEEK_MS = 7 * 24 * 3_600_000;
+const REPEAT_MIN = 2;
+const REPEAT_MAX = 12;
+
 function defaults(me: Profile | undefined): FormState {
   const start = nextRoundHourIso(24);
   return {
@@ -60,7 +68,7 @@ function defaults(me: Profile | undefined): FormState {
     courts: '',
     level: '',
     shuttleBrand: '',
-    visibility: 'link',
+    visibility: 'public',
     useWindow: false,
     cancelDeadlineHours: '',
     feeMode: 'settle_after',
@@ -98,22 +106,83 @@ function fromEvent(e: Event): FormState {
   };
 }
 
+const shiftIso = (iso: string | undefined, ms: number) => (iso ? new Date(Date.parse(iso) + ms).toISOString() : undefined);
+
+/** "复制上一局": the previous session's settings with every date moved forward by whole weeks until it is in the future. */
+function fromTemplate(e: Event): FormState {
+  const s = fromEvent(e);
+  let shift = WEEK_MS;
+  while (Date.parse(e.startsAt) + shift < Date.now()) shift += WEEK_MS;
+  return {
+    ...s,
+    startsAt: shiftIso(e.startsAt, shift),
+    endsAt: shiftIso(e.endsAt, shift),
+    signupOpensAt: shiftIso(e.signupOpensAt, shift),
+    signupClosesAt: shiftIso(e.signupClosesAt, shift),
+    draft: false,
+    hostIsPlaying: true,
+  };
+}
+
+/** Week n of a repeating series: same settings, every date +7 days per week. */
+function shiftInput(input: CreateEventInput, weeks: number): CreateEventInput {
+  const ms = weeks * WEEK_MS;
+  return {
+    ...input,
+    startsAt: shiftIso(input.startsAt, ms) ?? input.startsAt,
+    endsAt: shiftIso(input.endsAt, ms) ?? input.endsAt,
+    ...(input.signupOpensAt ? { signupOpensAt: shiftIso(input.signupOpensAt, ms) } : {}),
+    ...(input.signupClosesAt ? { signupClosesAt: shiftIso(input.signupClosesAt, ms) } : {}),
+  };
+}
+
 const INT = /^\d+$/;
 /** Optional fields the PATCH contract clears with `null`. */
 const NULLABLE_ON_UPDATE = new Set(['description', 'courts', 'level', 'shuttleBrand', 'signupOpensAt', 'signupClosesAt', 'cancelDeadlineHours']);
 
 export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; initial?: Event; me?: Profile }) {
   const t = useT();
+  const toast = useToast();
   const navigate = useNavigate();
   const [s, setS] = useState<FormState>(() => (initial ? fromEvent(initial) : defaults(me)));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [advanced, setAdvanced] = useState(mode === 'edit');
+  const [repeat, setRepeat] = useState(false);
+  const [repeatCount, setRepeatCount] = useState(4);
+  const [seriesBusy, setSeriesBusy] = useState(false);
+  const [seriesError, setSeriesError] = useState<string | undefined>();
+  const [copying, setCopying] = useState(false);
   const ensure = useEnsureIdentity();
   const create = useCreateEvent();
   const update = useUpdateEvent(initial?.eventId ?? '');
-  const busy = create.isPending || update.isPending;
-  const error = create.error ?? update.error;
+  // "复制上一局": the host's most recent session, upcoming or past.
+  const hosting = useEvents('hosting');
+  const past = useEvents('past');
+  const lastHosted = useMemo(() => {
+    if (!me) return undefined;
+    const mine = [...(hosting.data?.items ?? []), ...(past.data?.items ?? [])].filter((e) => e.hostId === me.userId && e.status !== 'cancelled');
+    mine.sort((a, b) => (a.startsAt < b.startsAt ? 1 : -1));
+    return mine[0];
+  }, [hosting.data, past.data, me]);
+  const busy = create.isPending || update.isPending || seriesBusy;
+  const error = seriesError ?? (create.error ? errorMessage(create.error) : update.error ? errorMessage(update.error) : undefined);
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setS((prev) => ({ ...prev, [key]: value }));
+
+  // Zones offered: the device zone first, then the common list, plus whatever the session already uses.
+  const tzOptions = useMemo(() => {
+    const dev = deviceTimezone();
+    const list = [dev, ...COMMON_TIMEZONES.filter((z) => z !== dev)];
+    return list.includes(s.timezone) ? list : [s.timezone, ...list];
+  }, [s.timezone]);
+  const tzLabel = (zone: string) => {
+    let offset = '';
+    try {
+      offset = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value ?? '';
+    } catch {
+      // unknown zone: show the id alone
+    }
+    return [zone, offset, t.form.tzCity[zone]].filter(Boolean).join(' · ');
+  };
 
   const dateField = (label: string, key: 'startsAt' | 'endsAt' | 'signupOpensAt' | 'signupClosesAt') => (
     <Field label={label} error={errors[key]}>
@@ -127,6 +196,21 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
     </Field>
   );
 
+  const copyLast = async () => {
+    if (!lastHosted) return;
+    setCopying(true);
+    try {
+      const d = await api.get<EventDetail>(`/events/${lastHosted.eventId}`);
+      setS(fromTemplate(d.event));
+      setErrors({});
+      toast(t.form.copiedFrom(d.event.title));
+    } catch (e) {
+      setErrors({ title: errorMessage(e) });
+    } finally {
+      setCopying(false);
+    }
+  };
+
   const buildCandidate = (): CreateEventForm | undefined => {
     const local: Record<string, string> = {};
     if (!s.startsAt) local.startsAt = t.form.invalidDate;
@@ -134,6 +218,11 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
     if (!INT.test(s.capacity)) local.capacity = t.form.invalidNumber;
     if (s.courts && !INT.test(s.courts)) local.courts = t.form.invalidNumber;
     if (s.cancelDeadlineHours && !INT.test(s.cancelDeadlineHours)) local.cancelDeadlineHours = t.form.invalidNumber;
+    if (s.useWindow && s.startsAt) {
+      const startMs = Date.parse(s.startsAt);
+      const after = (v?: string) => v !== undefined && Date.parse(v) > startMs;
+      if (after(s.signupOpensAt) || after(s.signupClosesAt)) local.signupClosesAt = t.form.windowBeforeStart;
+    }
     const fixedAmountCents = s.feeMode === 'fixed' ? parseMoney(s.fixedAmount) : undefined;
     const estimateCents = s.feeMode === 'settle_after' && s.estimate.trim() ? parseMoney(s.estimate) : undefined;
     if (s.feeMode === 'fixed' && fixedAmountCents === undefined) local.fee = t.form.invalidMoney;
@@ -180,8 +269,27 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         return;
       }
       setErrors({});
-      // Land on the share kit: the link and the 接龙 text are what the host needs next.
-      create.mutate(parsed.data, { onSuccess: (d) => navigate(`/e/${d.event.eventId}/share`, { replace: true }) });
+      setSeriesError(undefined);
+      if (!repeat) {
+        // Land on the share kit: the link and the 接龙 text are what the host needs next.
+        create.mutate(parsed.data, { onSuccess: (d) => navigate(`/e/${d.event.eventId}/share`, { replace: true }) });
+        return;
+      }
+      // Weekly series: the same session N times, 7 days apart, created one after another; the share kit of the first one is where the host lands.
+      setSeriesBusy(true);
+      const ids: string[] = [];
+      try {
+        for (let week = 0; week < repeatCount; week += 1) {
+          const d = await create.mutateAsync(shiftInput(parsed.data, week));
+          ids.push(d.event.eventId);
+        }
+        toast(t.form.createdSeries(ids.length));
+        navigate(`/e/${ids[0]}/share`, { replace: true });
+      } catch (err) {
+        setSeriesError(ids.length > 0 ? t.form.seriesFailed(ids.length, errorMessage(err)) : errorMessage(err));
+      } finally {
+        setSeriesBusy(false);
+      }
       return;
     }
     if (!initial) return;
@@ -228,8 +336,15 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
 
   return (
     <form className="stack" onSubmit={(e) => void submit(e)}>
-      <h1>{mode === 'create' ? t.form.newEvent : t.form.editEvent}</h1>
-      {error ? <Banner tone="error">{errorMessage(error)}</Banner> : null}
+      <div className="row between">
+        <h1>{mode === 'create' ? t.form.newEvent : t.form.editEvent}</h1>
+        {mode === 'create' && lastHosted ? (
+          <Button variant="tonal" small loading={copying} onClick={() => void copyLast()}>
+            {t.form.copyLast}
+          </Button>
+        ) : null}
+      </div>
+      {error ? <Banner tone="error">{error}</Banner> : null}
       <Card>
         <h2>{t.form.sections.basics}</h2>
         <Field label={t.form.title} error={errors.title}>
@@ -245,7 +360,13 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         {dateField(t.form.startsAt, 'startsAt')}
         {dateField(t.form.endsAt, 'endsAt')}
         <Field label={t.form.timezone} error={errors.timezone}>
-          <input className="input" value={s.timezone} autoCapitalize="none" onChange={(e) => set('timezone', e.target.value)} />
+          <select className="input" value={s.timezone} onChange={(e) => set('timezone', e.target.value)}>
+            {tzOptions.map((z) => (
+              <option key={z} value={z}>
+                {tzLabel(z)}
+              </option>
+            ))}
+          </select>
         </Field>
       </Card>
       <Card>
@@ -258,13 +379,25 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
             <input className="input" inputMode="numeric" value={s.courts} onChange={(e) => set('courts', e.target.value)} />
           </Field>
         </div>
+        <Check
+          label={
+            <>
+              <span>{t.form.publicToggle}</span>
+              <span className="caption muted" style={{ display: 'block' }}>
+                {t.form.publicToggleHint}
+              </span>
+            </>
+          }
+          checked={s.visibility === 'public'}
+          onChange={(v) => set('visibility', v ? 'public' : 'link')}
+        />
         <Segmented
           label={t.form.fee}
           value={s.feeMode}
           onChange={(v) => set('feeMode', v)}
           options={[
-            { value: 'settle_after', label: t.form.feeSettleAfter },
             { value: 'fixed', label: t.form.feeFixed },
+            { value: 'settle_after', label: t.form.feeSettleAfter },
           ]}
         />
         <Segmented label={t.form.currency} value={s.currency} onChange={(v) => set('currency', v)} options={Currency.options.map((c) => ({ value: c, label: c }))} />
@@ -286,15 +419,6 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         <Field label={t.form.shuttleBrand} optional={t.common.optional} error={errors.shuttleBrand}>
           <input className="input" value={s.shuttleBrand} maxLength={60} placeholder="Yonex AS-50" onChange={(e) => set('shuttleBrand', e.target.value)} />
         </Field>
-        <Segmented
-          label={t.form.visibility}
-          value={s.visibility}
-          onChange={(v) => set('visibility', v)}
-          options={[
-            { value: 'link', label: t.form.visibilityLink },
-            { value: 'public', label: t.form.visibilityPublic },
-          ]}
-        />
         <Check label={t.form.useWindow} checked={s.useWindow} onChange={(v) => set('useWindow', v)} />
         {s.useWindow ? (
           <>
@@ -307,6 +431,35 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         </Field>
         {mode === 'create' ? <Check label={t.form.draft} checked={s.draft} onChange={(v) => set('draft', v)} /> : null}
       </Collapsible>
+      {mode === 'create' ? (
+        <Card>
+          <Check
+            label={
+              <>
+                <span>{t.form.repeatWeekly}</span>
+                <span className="caption muted" style={{ display: 'block' }}>
+                  {t.form.repeatHint}
+                </span>
+              </>
+            }
+            checked={repeat}
+            onChange={setRepeat}
+          />
+          {repeat ? (
+            <div className="row" role="group" aria-label={t.form.repeatWeekly}>
+              <Button variant="secondary" small disabled={repeatCount <= REPEAT_MIN} onClick={() => setRepeatCount((n) => Math.max(REPEAT_MIN, n - 1))} aria-label="−">
+                −
+              </Button>
+              <span className="num strong" aria-live="polite">
+                {t.form.repeatCount(repeatCount)}
+              </span>
+              <Button variant="secondary" small disabled={repeatCount >= REPEAT_MAX} onClick={() => setRepeatCount((n) => Math.min(REPEAT_MAX, n + 1))} aria-label="+">
+                +
+              </Button>
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
       <Button type="submit" block large loading={busy}>
         {mode === 'create' ? t.form.create : t.form.saveChanges}
       </Button>

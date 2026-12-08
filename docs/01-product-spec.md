@@ -71,26 +71,27 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 | ACC-10 | Sign in with Apple. Required by App Store guideline 4.8 once Google sign-in ships in the iOS build. | P1 (before iOS store release) |
 | ACC-11 | UI language defaults to 简体中文. An always-visible header toggle ("EN" / "中文", also on the public event page and sign-in screen) switches language; the choice persists on the device and on the profile when signed in. The Profile screen keeps a language setting too. | P0 |
 | ACC-13 | **No screen requires an account.** Nothing redirects a visitor to sign-in. The nickname prompt appears on the first action that needs an identity (join, create a session, claim a payment) and creates a guest account on the spot. The sign-in page exists only behind "已有账号？登录" links and the Profile "attach an account" entry. | P0 |
+| ACC-14 | Guests can sign out (after a warning that the nickname account is lost) and can start over as a new nickname from Profile (切换身份), which is how one phone can simulate a second player. | P0 |
 | ACC-12 | **Guest (nickname-only) accounts.** A visitor can join from a share link by typing a nickname, with no email or code. The app creates a real user (random permanent secret kept on the device) so signups, money and hosting work exactly as for any user. Guests may host. Guests get no email notifications and cannot sign in on another device until they **attach an email** from Profile (verified by one-time code); the hosting flow nudges guest hosts to do so. Guest creation is rate-limited per IP. Signing out as a guest without an attached email abandons the account, and the app says so first. | P0 |
 
 ### 5.2 Events
 
 | ID | Requirement | Pri |
 |---|---|---|
-| EVT-1 | An authenticated user can create an event with: title (required), description (optional, markdown-lite plain text), venue (name required; address, map link, Google Places id and coordinates filled by a Places autocomplete picker on web, with Vancouver and Richmond as the examples), start date-time (required), end date-time (required, after start), time zone (defaults to device), capacity (required, 1–200), number of courts (optional), target level (optional: beginner / intermediate / advanced, informational only), shuttlecock brand (optional free text, e.g. Yonex AS-50). | P0 |
-| EVT-2 | Fee mode is one of **Fixed** (amount per player known now) or **Settle after** (costs entered after the session). Currency is CAD or USD per event, default from the host's last event. | P0 |
-| EVT-3 | Visibility is **Link only** (anyone with the link can view and sign up) or **Public** (also appears in the public upcoming list). Default: link only. | P0 |
-| EVT-4 | Optional signup window: opens-at and closes-at. Outside the window the join button is disabled with a reason. Default: opens on publish, closes at event start. | P0 |
+| EVT-1 | An authenticated user can create an event with: title (required), description (optional, markdown-lite plain text), venue (name required; address, map link, Google Places id and coordinates filled by a Places autocomplete picker on web, with Vancouver and Richmond as the examples), start date-time (required), end date-time (required, after start), time zone chosen from a picker (device zone first, then common zones; never free text), capacity (required, 1–200), number of courts (optional), target level (optional: beginner / intermediate / advanced, informational only), shuttlecock brand (optional free text, e.g. Yonex AS-50). | P0 |
+| EVT-2 | 收费方式 is one of **每人固定金额** (amount per player known now; settlement opens prefilled with it and only asks again if the host chooses to change it) or **活动后结算** (per-person amount or total entered after the session, optional estimate shown beforehand). Currency is CAD or USD per event, default from the host's last event. | P0 |
+| EVT-3 | Visibility is **Public** (appears in 发现, the public upcoming list; anyone can view and sign up) or **Link only** (only people with the link). Default: public, so 发现 fills up; the host can switch a session to link-only at any time. Hosts see a 公开 / 仅链接 pill on their own sessions. | P0 |
+| EVT-4 | Optional signup window: opens-at and closes-at, both before the start time (closes-at may equal it). Outside the window the join button is disabled with a reason. Default: opens on publish, closes at event start. | P0 |
 | EVT-5 | Optional cancellation deadline (hours before start). Leaving after the deadline is still allowed but the signup is flagged **late cancel** and the player may still be charged (host decides at settlement). | P0 |
 | EVT-6 | Host can edit any field while the event is not completed or cancelled. Reducing capacity below the confirmed count is rejected. Increasing capacity promotes waitlisted players in order. | P0 |
-| EVT-7 | Host can cancel an event. All confirmed and waitlisted players are notified. Cancelled events cannot be reopened. | P0 |
+| EVT-7 | Host can cancel an event from the host tools with an in-app confirmation (never a browser dialog); the action shows progress, then a toast, and any API error is shown verbatim. Cancelled sessions disappear from 即将/我发起, show in 过往 with 已取消, and their page shows an 已取消 banner with no join controls. All confirmed and waitlisted players are notified. Cancelled events cannot be reopened; cancel is the only "delete". | P0 |
 | EVT-8 | Host can duplicate an event (copies everything except date, roster and settlement). | P0 |
 | EVT-9 | Every event has a short share link (web URL that also opens the mobile app when installed). | P0 |
 | EVT-15 | The share link previews as the session in chat apps (WeChat, iMessage, WhatsApp): title, venue, date, spots left and host in the page title, description and Open Graph tags, plus a branded preview image. Drafts and unknown ids preview as the generic app. | P0 |
 | EVT-16 | **Share kit.** After creating a session the host lands on a share screen with the link, the 接龙 roster text (with preview) and, for guest hosts, the attach-email nudge; the same screen is reachable from the event's host tools. | P0 |
-| EVT-10 | Lifecycle: `draft → open → closed → completed`, plus `cancelled` from any pre-completed state. `closed` means signups are closed (window ended or host closed it). `completed` is set by the host after the session or automatically 24 h after end time. | P0 |
+| EVT-10 | Lifecycle: `draft → open → closed → completed`, plus `cancelled` from any pre-completed state. `closed` means signups are closed (window ended or host closed it). `completed` can be set by the host only once the session has started, or automatically 24 h after end time. | P0 |
 | EVT-11 | The host is automatically a confirmed participant unless they untick "I'm playing" when creating the event. | P0 |
-| EVT-12 | Recurring events (weekly, every N weeks) generate the next occurrence when the current one completes. | P1 |
+| EVT-12 | Weekly series: the create form has 每周重复 with a count (2–12); the app creates that many sessions, each a week apart, as independent sessions (edit or cancel one without touching the others). A 复制上一局 button prefills the form from the host's most recent session shifted a week ahead. Server-side recurrence rules remain P1. | P0 |
 | EVT-13 | Co-hosts can be added by the host and have host permissions on that event. | P1 |
 | EVT-14 | Events can belong to a group; group-only visibility restricts signup to members. | P1 |
 
@@ -103,7 +104,7 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 | SGN-3 | A user can cancel their sign-up (取消报名) at any time while sign-ups are open or closed, from a control that is visible without scrolling on the event page (sticky bar) and from a 我的报名 card directly under the hero; it always asks for confirmation and warns about late cancellation. If they were confirmed, the earliest waitlisted player is promoted automatically and notified. Promotion repeats while spots and waitlisted players remain. | P0 |
 | SGN-4 | A user who left can rejoin; they go to the back of the queue (new position). | P0 |
 | SGN-5 | Waitlist order is strictly first-come. Positions shown to players are 1-based and recomputed after each change. | P0 |
-| SGN-6 | Host can remove a participant (with optional reason, notified) and can manually add a participant by email if that user has an account. | P0 |
+| SGN-6 | Host can remove a participant (with optional reason, notified); a removed player cannot rejoin that session on their own (the host can add them back). Host can manually add a participant by email if that user has an account. | P0 |
 | SGN-7 | Roster shows confirmed players, then waitlist in order, each with name, join time, payment status and attendance. Everyone sees names, levels and a ✅ for players marked paid (接龙 habit); amounts and "claimed paid" state are host-only. The 接龙 text appends ✅ to paid names. | P0 |
 | SGN-8 | Players can add a note to their signup (e.g. "arriving 7:30"). | P0 |
 | SGN-9 | Guests: a signup may include up to N guests who count toward capacity. | P1 |
@@ -123,9 +124,9 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 |---|---|---|
 | FEE-1 | **Fixed** mode: every confirmed player owes the fixed amount from the moment they are confirmed. | P0 |
 | FEE-2 | **Settle after** mode: amount owed is unknown until the host finalises. The event page shows "Cost split after the session" and, optionally, a host-entered estimate. | P0 |
-| FEE-3 | Settlement form (host, any time after event start): **one total cost** for the session (court plus shuttles plus anything else, entered as a single amount), and who pays: **attended players** (default) or **all confirmed players**. Late-cancelled players can be toggled in individually. The API still accepts an itemised breakdown (court, shuttles × unit cost, other) for clients that want it; the apps send the total as a single line. | P0 |
-| FEE-4 | Per-player share = ceil(total ÷ payer count) in cents, shown live as 总费用 / 人数 / 每人. The host can override the per-player amount or an individual player's amount before finalising. | P0 |
-| FEE-5 | On **Finalise**, each payer's signup gets an amount owed and status **unpaid**; players are notified with the amount and the host's payment handles. Finalising can be re-done (amounts recalculated for unpaid players; paid players keep their recorded amount and a warning is shown if it differs). | P0 |
+| FEE-3 | Settlement form (host, any time after event start): the primary field is **每人多少** (amount per person); the live line reads "N 人付费 · 合计 $X" where N follows the payer rule and late-cancel includes. A small link **按总费用平摊** switches the same field to a **total cost** that is split equally (每人 $Y derived, rounded up). Who pays: **attended players** (default) or **all confirmed players**; late-cancelled players can be toggled in individually; 我自己也分摊一份 controls the host's own share. The API accepts both forms (per-person as `perPlayerOverrideCents` with zero costs, or an itemised/total cost). | P0 |
+| FEE-4 | Per-person mode records total = N × per person (no rounding remainder). Total mode: per-player share = ceil(total ÷ payer count) in cents. The host can still override an individual player's amount before finalising. | P0 |
+| FEE-5 | On **Finalise**, each payer's signup gets an amount owed and status **unpaid**; players are notified with the amount and the host's payment handles. Finalising can be re-done: unpaid players get the new amount; players already marked paid keep their recorded amount, and both they and the host see "已付 $12.50 · 本次每人 $20" when it differs. The host can 撤销 the paid mark, which reopens the row at the current share. No automatic reset. | P0 |
 | FEE-6 | Host can mark each player **paid**, **unpaid**, or **waived** at any time after they are confirmed, before or after settlement (for settle-after events the amount is filled in at settlement; an estimate is used until then). Players can tap "I've paid" as soon as they are confirmed; it sets a **claimed paid** flag, notifies the host, and shows as 已标记，待组织者确认 until the host confirms. | P0 |
 | FEE-7 | Event page shows a 收款 card to the host whenever a fee is fixed, an estimate exists, or settlement is finalised: 已收 n · 待确认 n · 未付 n and one row per confirmed player (tap to mark paid, claims highlighted, waive from the row sheet). | P0 |
 | FEE-8 | Players have a "Money" screen listing every event where they owe money, with amount, host payment handles, and status. | P0 |
@@ -173,24 +174,19 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 10. **Re-finalising**: allowed; already-paid amounts are never changed silently.
 11. **Fixed fee changed after confirmations**: new amount applies to unpaid players; paid players keep their recorded amount.
 12. **Time zones**: all times stored in UTC with the event's IANA time zone; displayed in the event time zone with the zone abbreviation when it differs from the viewer's.
-13. **Event in the past at creation**: rejected (start must be in the future on create, can be in the past on edit for corrections).
+13. **Event in the past at creation**: rejected (start must be in the future on create). Edits may move the start into the past on purpose, so a host can correct a wrong time after the session (decision kept 2026-12-07).
 14. **Deleting an account** anonymises signups ("Deleted user") and keeps amounts for the host's records.
 15. **Completed auto-transition**: 24 h after end time an open/closed event becomes completed; signups are frozen; settlement remains editable.
 
 ## 7. Worked example: settle after
 
-Thursday session, 12 confirmed, 1 no-show, 1 late cancel (host decides to charge them).
+Thursday session, 12 confirmed (host included), 1 no-show, 1 late cancel (host decides to charge them). Payers = 11 attended + 1 late cancel = 12.
 
-| Input | Value |
-|---|---|
-| Court cost | $96.00 (3 courts × 2 h × $16) |
-| Shuttlecocks used | 9 at $3.20 |
-| Other | $0 |
-| Payers | 11 attended + 1 late cancel = 12 |
+**Per-person entry (default).** The host knows the court was $96 and used about $29 of shuttles, so types **每人 $10.50**. The live line reads "12 人付费 · 合计 $126.00". On finalise each of the 12 payers owes **$10.50**; the host's own row is marked paid automatically.
 
-Total = 96.00 + 28.80 = $124.80. Per player = ceil(12480 / 12) = 1040 → **$10.40**. Surplus = 0.
+**Total-based split (按总费用平摊).** The host enters the total instead: $96.00 court + 9 shuttles × $3.20 = **$124.80**. Per player = ceil(12480 / 12) = **$10.40**, no remainder.
 
-Each of the 12 payers gets "You owe $10.40 to Alex. e-Transfer: alex@example.com". The no-show owes nothing.
+Each payer gets "You owe $10.50 (or $10.40) to Alex. e-Transfer: alex@example.com". The no-show owes nothing. If a player had already been marked paid at the $12.00 estimate, they keep $12.00 and see "已付 $12.00 · 本次每人 $10.50" until the host 撤销s and re-marks them.
 
 ## 8. Non-functional requirements
 
@@ -206,6 +202,7 @@ Each of the 12 payers gets "You owe $10.40 to Alex. e-Transfer: alex@example.com
 | Accessibility | Tappable targets ≥ 44 pt, labelled controls, colour is never the only status indicator, dynamic type on mobile. |
 | Localisation | Simplified Chinese (zh-CN) is the main language and the default for everyone; English is an optional switch on the Profile screen (persisted). Emails are bilingual, 中文 first then English, so mixed groups need no per-user setting. Currency formatted per event currency; times in the event time zone. |
 | Offline | App opens with cached last state and shows a banner; mutations require connectivity. |
+| Robustness | No screen may go blank on an error: every screen sits inside an error boundary that shows a friendly card with 重试, and every mutation shows loading, success and failure states with the server's message. Formatting helpers never throw on bad data (for example an unknown time zone falls back to UTC). |
 | Observability | Structured logs, request IDs on every response, alarms on API 5xx and queue failures. |
 
 ## 9. Screens

@@ -24,6 +24,7 @@ describe('join / waitlist', () => {
     expect(d.me.signup?.status).toBe('confirmed');
     expect(d.me.canJoin).toBe(false);
     expect(d.me.cannotJoinReason).toMatch(/already/);
+    expect(d.me.cannotJoinCode).toBe('already_signed_up');
     const published = ctx.publisher.ofType('signup.confirmed');
     expect(published).toHaveLength(1);
     expect(published[0]!.userIds).toEqual(['late1']);
@@ -74,6 +75,7 @@ describe('join / waitlist', () => {
     const view = await detail(ctx, id, 'early');
     expect(view.me.canJoin).toBe(false);
     expect(view.me.cannotJoinReason).toMatch(/not opened/);
+    expect(view.me.cannotJoinCode).toBe('signup_not_open_yet');
     ctx.clock.advance(DAY + HOUR);
     expect((await join(ctx, id, 'early')).status).toBe(201);
     const twice = await join(ctx, id, 'early');
@@ -144,6 +146,11 @@ describe('leave / promote', () => {
     const [a, b] = await users(ctx, 'z', 2);
     await join(ctx, eventId, a!);
     await call(ctx, 'DELETE', `/v1/events/${eventId}/signups/me`, { user: a });
+    const afterLeave = await detail(ctx, eventId, a!);
+    expect(afterLeave.me.signup?.status).toBe('cancelled');
+    expect(afterLeave.me.canJoin).toBe(true);
+    expect(afterLeave.me.cannotJoinCode).toBeUndefined();
+    expect(afterLeave.me.position).toBeUndefined();
     await join(ctx, eventId, b!);
     ctx.clock.advance(1000);
     const again = await join(ctx, eventId, a!);
@@ -229,6 +236,17 @@ describe('host roster management', () => {
     expect(d.event.confirmedCount).toBe(12);
     expect(d.event.waitlistCount).toBe(0);
 
+    // Removed players cannot let themselves back in; the host can.
+    const rejoin = await join(ctx, eventId, victim);
+    expect(rejoin.status).toBe(409);
+    expect(rejoin.body.error).toMatchObject({ code: 'conflict', message: 'The organiser removed you from this session; ask them to add you back' });
+    const victimView = await detail(ctx, eventId, victim);
+    expect(victimView.me.canJoin).toBe(false);
+    expect(victimView.me.cannotJoinReason).toBe('The organiser removed you from this session; ask them to add you back');
+    expect(victimView.me.cannotJoinCode).toBe('removed');
+    expect(victimView.me.signup?.status).toBe('removed');
+    expect(victimView.me.position).toBeUndefined();
+
     await user(ctx, 'byemail', 'ByEmail@Test.dev');
     const added = await call(ctx, 'POST', `/v1/events/${eventId}/signups/add`, { user: 'host', body: { email: 'byemail@test.dev' } });
     expect(added.status).toBe(201);
@@ -236,6 +254,14 @@ describe('host roster management', () => {
     expect(added.body.position).toBe(1);
     expect((await call(ctx, 'POST', `/v1/events/${eventId}/signups/add`, { user: 'host', body: { email: 'nobody@test.dev' } })).status).toBe(404);
     expect((await call(ctx, 'DELETE', `/v1/events/${eventId}/signups/${victim}`, { user: 'host' })).status).toBe(409);
+    const readded = await call(ctx, 'POST', `/v1/events/${eventId}/signups/add`, { user: 'host', body: { email: `${victim}@test.dev` } });
+    expect(readded.status, JSON.stringify(readded.body)).toBe(201);
+    expect(readded.body.signup.status).toBe('waitlisted');
+    expect(readded.body.position).toBe(2);
+    // Players who left on their own can still rejoin.
+    const leaver = players[5]!;
+    await call(ctx, 'DELETE', `/v1/events/${eventId}/signups/me`, { user: leaver });
+    expect((await join(ctx, eventId, leaver)).status).toBe(201);
   });
 
   it('player notes, "I\'ve paid" before settlement, and host marking paid before settlement', async () => {
@@ -286,5 +312,39 @@ describe('host roster management', () => {
     const paidEst = await call(ctx, 'PATCH', `/v1/events/${est.event.eventId}/signups/${p}`, { user: 'host', body: { paymentStatus: 'paid' } });
     expect(paidEst.body.signup).toMatchObject({ paymentStatus: 'paid', amountOwedCents: 1200 });
     ctx.clock.set('2026-11-18T18:00:00Z');
+  });
+});
+
+describe('host on their own roster', () => {
+  it('can rejoin after removing themselves, even while sign-ups are closed, without an email', async () => {
+    const d = await createEvent(ctx, 'host', { title: 'Host rejoin', capacity: 4 });
+    const id = d.event.eventId;
+    expect(d.roster.map((s) => s.userId)).toEqual(['host']);
+    const gone = await call(ctx, 'DELETE', `/v1/events/${id}/signups/host`, { user: 'host', body: {} });
+    expect(gone.status).toBe(200);
+    expect((await detail(ctx, id, 'host')).roster).toHaveLength(0);
+    await call(ctx, 'POST', `/v1/events/${id}/close`, { user: 'host' });
+    ctx.publisher.clear();
+    const back = await join(ctx, id, 'host');
+    expect(back.status, JSON.stringify(back.body)).toBe(201);
+    expect(back.body.signup.status).toBe('confirmed');
+    expect(ctx.publisher.ofType('signup.confirmed')).toHaveLength(0);
+    const after = await detail(ctx, id, 'host');
+    expect(after.event.confirmedCount).toBe(1);
+    expect(after.me.signup?.status).toBe('confirmed');
+    // Still rejected for a cancelled event.
+    await call(ctx, 'POST', `/v1/events/${id}/cancel`, { user: 'host', body: {} });
+    await call(ctx, 'DELETE', `/v1/events/${id}/signups/host`, { user: 'host', body: {} }).catch(() => undefined);
+    const d2 = await createEvent(ctx, 'host', { title: 'Host rejoin 2', hostIsPlaying: false });
+    await call(ctx, 'POST', `/v1/events/${d2.event.eventId}/cancel`, { user: 'host', body: {} });
+    expect((await join(ctx, d2.event.eventId, 'host')).status).toBe(409);
+  });
+
+  it('a host created as not playing can join later', async () => {
+    const d = await createEvent(ctx, 'host', { title: 'Host later', hostIsPlaying: false });
+    expect(d.roster).toHaveLength(0);
+    expect(d.me.canJoin).toBe(true);
+    const r = await join(ctx, d.event.eventId, 'host');
+    expect(r.status).toBe(201);
   });
 });

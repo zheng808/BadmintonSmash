@@ -1,8 +1,10 @@
+import { safeTimeZone } from '@badmintonsmash/shared';
+
 /** Conversions between ISO UTC instants and `datetime-local` wall-clock strings in an IANA time zone. */
 
 function partsIn(date: Date, tz: string): Record<string, number> {
   const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
+    timeZone: safeTimeZone(tz),
     hourCycle: 'h23',
     year: 'numeric',
     month: '2-digit',

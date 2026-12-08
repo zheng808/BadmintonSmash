@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useMe, useUpdateProfile } from '@/api/hooks';
 import { useSession } from '@/auth/session';
 import { IconChevronLeft, IconCompass, IconHome, IconPlus, IconUser, IconWallet } from '@/components/Icons';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { NicknamePrompt } from '@/components/NicknamePrompt';
 import { profileLocale, setLocale, useLocale, useT, type UiLocale } from '@/i18n';
 
@@ -64,7 +65,9 @@ export function Layout() {
       </header>
       <main className="container">
         <NicknamePrompt />
-        <Outlet />
+        <ErrorBoundary key={location.pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
       <nav className="tabbar" aria-label="main">
         <Link to="/" className="brand">
