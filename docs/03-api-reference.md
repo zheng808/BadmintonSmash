@@ -29,7 +29,7 @@ Base URL: `https://<api-id>.execute-api.<region>.amazonaws.com/v1` (dev) or `htt
 |---|---|---|
 | GET | `/health` | `{ ok: true, version }` |
 | GET | `/public/events?q=&limit=&cursor=` | `{ items: EventSummary[], nextCursor? }` — public, open, future events |
-| GET | `/public/events/{eventId}` | `EventPublic` — event fields plus `confirmedCount`, `waitlistCount`, host display name; no roster names, no phone |
+| GET | `/public/events/{eventId}` | `EventPublic` — event fields plus `confirmedCount`, `waitlistCount`, host display name, and after settlement `settledPerPlayerCents` + `settledAt`; no roster names, no phone, no settlement breakdown |
 | POST | `/public/guest` | Body `CreateGuestInput` { displayName (2–40) }. Creates a nickname-only user (ACC-12) and returns `GuestCredentials` { userId, username, password } which the client uses for a silent `signIn` and keeps in secure storage. 201. Rate limited: API Gateway route throttle (2 rps, burst 10) plus 20 per source IP per hour → `429 rate_limited`. |
 
 ## Me

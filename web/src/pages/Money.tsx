@@ -95,7 +95,7 @@ export function MoneyPage() {
             ) : null}
           </div>
           <Link to={`/e/${o.eventId}#payments`} className="small">
-            {t.pay.summary(o.paidCount, (o as { claimedCount?: number }).claimedCount ?? 0, o.unpaidCount)}
+            {t.pay.summary(o.paidCount, o.claimedCount, o.unpaidCount)}
           </Link>
         </Card>
       ))}

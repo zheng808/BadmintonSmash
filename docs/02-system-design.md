@@ -253,6 +253,8 @@ Finalise (`POST /v1/events/{id}/settlement/finalize`):
 
 Fixed-fee events set `amountOwedCents = fixedAmountCents` and `paymentStatus = unpaid` at confirmation time (join or promotion). Changing the fixed amount rewrites unpaid signups only.
 
+The host is an ordinary payer in the split unless their own row is `waived`; after finalise (or at join for fixed fees) their row is set to `paid` with their share and `paidAt`, no "you owe" email is sent to them, and `GET /v1/me/money` excludes that row from the host's collection counts and sums. Players may mark "I've paid" and hosts may record payments before settlement; amounts missing at that point fall back to the fixed fee or the estimate.
+
 ## 8. Notifications
 
 Domain events published by the API and housekeeping to SQS (`smash-<env>-notifications`, 4-day retention, DLQ after 5 receives):

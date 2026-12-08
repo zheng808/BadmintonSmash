@@ -19,6 +19,7 @@ import { Banner, Button, Card, Chip, Field, Meter, SkeletonHero } from '@/compon
 import { env, eventShareUrl } from '@/env';
 import { useLocale, useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
+import { feeText } from '@/lib/fee';
 import { formatCents, formatDateTime, formatRange } from '@/lib/format';
 import { copyText, rosterText, splitRoster } from '@/lib/roster';
 
@@ -31,10 +32,7 @@ function Header({ event }: { event: EventPublic }) {
   const locale = useLocale();
   const link = mapsLink(event.venue);
   const left = event.capacity - event.confirmedCount;
-  const fee =
-    event.fee.mode === 'fixed' && event.fee.fixedAmountCents !== undefined
-      ? t.event.feeFixed(formatCents(event.fee.fixedAmountCents, event.fee.currency, locale))
-      : `${t.event.feeSettleAfter}${event.fee.estimateCents !== undefined ? ` · ${t.event.feeEstimate(formatCents(event.fee.estimateCents, event.fee.currency, locale))}` : ''}`;
+  const fee = feeText(event, t, locale);
   return (
     <Card className="hero">
       <div className="row">
@@ -99,7 +97,7 @@ function RosterRow({ s, index }: { s: Signup | SignupPublic; index: number }) {
       <Avatar id={s.userId} name={s.displayName} />
       <span className="grow">
         <span className="name">{s.displayName}</span>
-        {(s as { paymentStatus?: string }).paymentStatus === 'paid' ? ' ✅ ' : ' '}
+        {s.paymentStatus === 'paid' ? ' ✅ ' : ' '}
         <LevelChip level={s.skillLevel} />
         {isHostView(s) && payState(s) === 'claimed' ? (
           <>

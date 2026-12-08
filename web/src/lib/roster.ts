@@ -22,7 +22,7 @@ export function rosterText(event: Pick<Event, 'title' | 'startsAt' | 'endsAt' | 
   const { confirmed, waitlisted } = splitRoster(roster);
   const lines: string[] = [event.title, `${formatRange(event.startsAt, event.endsAt, event.timezone)} @ ${event.venue.name}`, ''];
   // A ✅ after a name means the host has recorded their payment, so the pasted 接龙 shows who has paid.
-  confirmed.forEach((s, i) => lines.push(`${i + 1}. ${s.displayName}${(s as { paymentStatus?: string }).paymentStatus === 'paid' ? ' ✅' : ''}`));
+  confirmed.forEach((s, i) => lines.push(`${i + 1}. ${s.displayName}${s.paymentStatus === 'paid' ? ' ✅' : ''}`));
   for (let i = confirmed.length; i < event.capacity; i += 1) lines.push(`${i + 1}. `);
   if (waitlisted.length > 0) {
     lines.push('', `— ${t().share.rosterWaitlist} —`);

@@ -33,8 +33,8 @@ export function RosterPage() {
   const { confirmed, waitlisted } = splitRoster(full);
   const settled = event.settlement !== undefined || event.fee.mode === 'fixed';
   const started = Date.parse(event.startsAt) <= Date.now();
-  const collected = full.filter((s) => s.paymentStatus === 'paid').reduce((a, s) => a + (s.amountOwedCents ?? 0), 0);
-  const outstanding = full.filter((s) => s.paymentStatus === 'unpaid').reduce((a, s) => a + (s.amountOwedCents ?? 0), 0);
+  const collected = full.filter((s) => s.paymentStatus === 'paid' && s.userId !== event.hostId).reduce((a, s) => a + (s.amountOwedCents ?? 0), 0);
+  const outstanding = full.filter((s) => s.paymentStatus === 'unpaid' && s.userId !== event.hostId).reduce((a, s) => a + (s.amountOwedCents ?? 0), 0);
   const err = hostUpdate.error ?? remove.error ?? add.error;
 
   const submitAdd = (e: FormEvent) => {

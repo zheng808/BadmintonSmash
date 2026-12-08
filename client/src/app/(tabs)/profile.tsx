@@ -17,7 +17,6 @@ import { LanguageToggle } from '@/components/LanguageToggle';
 import { LargeTitle } from '@/components/LargeTitle';
 import { LEVEL_OPTIONS } from '@/components/LevelChip';
 import { ListRow } from '@/components/ListRow';
-import { MoneyField } from '@/components/MoneyField';
 import { Pill } from '@/components/Pill';
 import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
@@ -53,7 +52,6 @@ export default function ProfileScreen() {
   const [handles, setHandles] = useState<Handles>({});
   const [emailNonEssential, setEmailNonEssential] = useState(true);
   const [currency, setCurrency] = useState<Currency>('CAD');
-  const [shuttleUnitCostCents, setShuttleUnitCostCents] = useState<number | undefined>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [editor, setEditor] = useState<Editor | undefined>();
   const [langSheet, setLangSheet] = useState(false);
@@ -69,7 +67,6 @@ export default function ProfileScreen() {
     setHandles(p.paymentHandles ?? {});
     setEmailNonEssential(p.notificationPrefs?.emailNonEssential ?? true);
     setCurrency(p.eventDefaults?.currency ?? 'CAD');
-    setShuttleUnitCostCents(p.eventDefaults?.shuttleUnitCostCents);
   };
 
   useEffect(() => {
@@ -93,7 +90,7 @@ export default function ProfileScreen() {
       locale,
       paymentHandles: cleanHandles,
       notificationPrefs: { emailNonEssential },
-      eventDefaults: { currency, shuttleUnitCostCents, timezone: me.data?.eventDefaults?.timezone },
+      eventDefaults: { currency, timezone: me.data?.eventDefaults?.timezone },
     };
     const parsed = UpdateProfileInput.safeParse(candidate);
     if (!parsed.success) {
@@ -288,7 +285,6 @@ export default function ProfileScreen() {
           {editor === 'defaults' ? (
             <>
               <SegmentedControl label={t.form.currency} options={Currency.options.map((c) => ({ value: c, label: c }))} value={currency} onChange={setCurrency} />
-              <MoneyField label={t.profile.shuttleUnitCost} cents={shuttleUnitCostCents} onChangeCents={setShuttleUnitCostCents} currency={currency} />
             </>
           ) : null}
           <View style={styles.editorActions}>

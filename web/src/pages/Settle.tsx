@@ -1,8 +1,9 @@
-import { SettlementInput, computeSettlement, type Signup, type SignupPublic } from '@badmintonsmash/shared';
-import { useMemo, useState } from 'react';
+import { SettlementInput, computeSettlement, selectPayers, type Signup, type SignupPublic } from '@badmintonsmash/shared';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 
-import { useEvent, useFinalize, useSettlement } from '@/api/hooks';
+import { useEvent, useFinalize, useHostUpdateSignup, useSettlement } from '@/api/hooks';
+import { hostShareStatus } from '@/components/PaymentCard';
 import { StickyBar } from '@/components/StickyBar';
 import { useToast } from '@/components/Toast';
 import { Banner, Button, Card, Check, Field, Segmented, Spinner } from '@/components/ui';
@@ -14,6 +15,11 @@ function isFull(s: Signup | SignupPublic): s is Signup {
   return 'partySize' in s;
 }
 
+/**
+ * Settlement = one total for the session, split evenly among the paying players. The API still
+ * stores a court/shuttle/other breakdown, so the total goes in as the court cost with zero shuttles.
+ * The host pays a share like any attendee unless they waive their own row ("not paying a share").
+ */
 export function SettlePage() {
   const t = useT();
   const locale = useLocale();
@@ -23,7 +29,9 @@ export function SettlePage() {
   const isHost = q.data?.kind === 'detail' && q.data.detail.me.isHost;
   const existing = useSettlement(id, isHost);
   const finalize = useFinalize(id);
-  const [form, setForm] = useState({ courtCost: '', shuttleCount: '', shuttleUnitCost: '', otherCost: '', otherLabel: '', payers: 'attended' as 'attended' | 'confirmed' });
+  const hostUpdate = useHostUpdateSignup(id);
+  const [total, setTotal] = useState('');
+  const [payers, setPayers] = useState<'attended' | 'confirmed'>('attended');
   const [includeLate, setIncludeLate] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [seeded, setSeeded] = useState(false);
@@ -31,19 +39,19 @@ export function SettlePage() {
   const settlement = existing.data ?? undefined;
   if (settlement && !seeded) {
     setSeeded(true);
-    setForm({
-      courtCost: centsToInput(settlement.courtCostCents),
-      shuttleCount: String(settlement.shuttleCount),
-      shuttleUnitCost: centsToInput(settlement.shuttleUnitCostCents),
-      otherCost: settlement.otherCostCents ? centsToInput(settlement.otherCostCents) : '',
-      otherLabel: settlement.otherLabel ?? '',
-      payers: settlement.payers,
-    });
+    setTotal(centsToInput(settlement.totalCents));
+    setPayers(settlement.payers);
     setIncludeLate(settlement.includeLateCancels);
   }
 
   const detail = q.data?.kind === 'detail' ? q.data.detail : undefined;
   const roster = useMemo(() => (detail ? detail.roster.filter(isFull) : []), [detail]);
+  // The host-share switch shows the requested state until the refetched roster agrees, so it flips on tap, not after the round-trip.
+  const [hostWaivedOverride, setHostWaivedOverride] = useState<boolean | undefined>(undefined);
+  const rosterHostWaived = detail ? roster.some((s) => s.userId === detail.event.hostId && s.paymentStatus === 'waived') : undefined;
+  useEffect(() => {
+    if (hostWaivedOverride !== undefined && rosterHostWaived === hostWaivedOverride) setHostWaivedOverride(undefined);
+  }, [rosterHostWaived, hostWaivedOverride]);
 
   if (q.isPending || (isHost && existing.isPending)) return <Spinner />;
   if (q.error) return <Banner tone="error">{errorMessage(q.error)}</Banner>;
@@ -52,27 +60,22 @@ export function SettlePage() {
   const currency = event.fee.currency;
   const started = Date.parse(event.startsAt) <= Date.now();
   const lateCancels = roster.filter((s) => s.status === 'cancelled' && s.lateCancel);
+  const hostRow = roster.find((s) => s.userId === event.hostId && s.status === 'confirmed');
+  const serverHostWaived = hostRow?.paymentStatus === 'waived';
+  const hostWaived = hostWaivedOverride ?? serverHostWaived;
+  const totalCents = parseMoney(total || '0');
 
   const build = () => {
-    const courtCostCents = parseMoney(form.courtCost || '0');
-    const shuttleUnitCostCents = parseMoney(form.shuttleUnitCost || '0');
-    const otherCostCents = parseMoney(form.otherCost || '0');
-    const local: Record<string, string> = {};
-    if (courtCostCents === undefined) local.courtCostCents = t.form.invalidMoney;
-    if (shuttleUnitCostCents === undefined) local.shuttleUnitCostCents = t.form.invalidMoney;
-    if (otherCostCents === undefined) local.otherCostCents = t.form.invalidMoney;
-    if (!/^\d*$/.test(form.shuttleCount)) local.shuttleCount = t.form.invalidNumber;
-    if (Object.keys(local).length > 0) {
-      setErrors(local);
+    if (totalCents === undefined) {
+      setErrors({ total: t.form.invalidMoney });
       return undefined;
     }
     const parsed = SettlementInput.safeParse({
-      courtCostCents,
-      shuttleCount: Number(form.shuttleCount || 0),
-      shuttleUnitCostCents,
-      otherCostCents,
-      otherLabel: form.otherLabel.trim() || undefined,
-      payers: form.payers,
+      courtCostCents: totalCents,
+      shuttleCount: 0,
+      shuttleUnitCostCents: 0,
+      otherCostCents: 0,
+      payers,
       includeLateCancels: includeLate,
     });
     if (!parsed.success) {
@@ -83,19 +86,15 @@ export function SettlePage() {
     return parsed.data;
   };
 
-  // Live preview with the shared calculator (the API recomputes authoritatively on finalise).
-  const input = (() => {
-    const c = parseMoney(form.courtCost || '0');
-    const u = parseMoney(form.shuttleUnitCost || '0');
-    const o = parseMoney(form.otherCost || '0');
-    if (c === undefined || u === undefined || o === undefined || !/^\d*$/.test(form.shuttleCount)) return undefined;
-    const payerIds = roster
-      .filter((s) => s.status === 'confirmed' && (form.payers === 'confirmed' || s.attended !== false))
-      .map((s) => s.userId)
-      .concat(includeLate);
-    return { courtCostCents: c, shuttleCount: Number(form.shuttleCount || 0), shuttleUnitCostCents: u, otherCostCents: o, payerIds };
-  })();
-  const preview = input ? computeSettlement(input) : undefined;
+  // Live preview with the shared calculator and the API's payer rule (the API recomputes authoritatively on finalise).
+  const payerIds = selectPayers(roster, payers, includeLate).filter((uid) => !(hostWaived && uid === event.hostId));
+  const preview = totalCents !== undefined ? computeSettlement({ courtCostCents: totalCents, shuttleCount: 0, shuttleUnitCostCents: 0, otherCostCents: 0, payerIds }) : undefined;
+
+  const setHostShare = (pays: boolean) => {
+    if (!hostRow) return;
+    setHostWaivedOverride(!pays);
+    hostUpdate.mutate({ userId: hostRow.userId, input: { paymentStatus: pays ? hostShareStatus(event, hostRow) : 'waived' } }, { onError: () => setHostWaivedOverride(undefined) });
+  };
 
   const run = () => {
     const data = build();
@@ -103,12 +102,6 @@ export function SettlePage() {
     if (!window.confirm(t.settle.finalizeConfirm)) return;
     finalize.mutate(data, { onSuccess: () => toast(t.common.done) });
   };
-
-  const money = (label: string, key: 'courtCost' | 'shuttleUnitCost' | 'otherCost', errKey: string, optional?: boolean) => (
-    <Field label={label} error={errors[errKey]} optional={optional ? t.common.optional : undefined}>
-      <input className="input" inputMode="decimal" placeholder="0.00" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
-    </Field>
-  );
 
   return (
     <div className="stack">
@@ -145,10 +138,11 @@ export function SettlePage() {
       {settlement ? (
         <Banner tone="ok">
           {t.settle.finalizedAt(formatDateTime(settlement.finalizedAt, event.timezone, locale))} · {t.settle.refinalize}{' '}
-          <Link to={`/e/${event.eventId}/roster`}>{t.settle.goToRoster}</Link>
+          <Link to={`/e/${event.eventId}#payments`}>{t.settle.goToRoster}</Link>
         </Banner>
       ) : null}
       {finalize.error ? <Banner tone="error">{errorMessage(finalize.error)}</Banner> : null}
+      {hostUpdate.error ? <Banner tone="error">{errorMessage(hostUpdate.error)}</Banner> : null}
       {finalize.data && finalize.data.warnings.length > 0 ? (
         <Banner>
           <strong>{t.settle.warnings}</strong>
@@ -160,26 +154,19 @@ export function SettlePage() {
         </Banner>
       ) : null}
       <Card>
-        {money(t.settle.courtCost, 'courtCost', 'courtCostCents')}
-        <div className="row">
-          <Field label={t.settle.shuttleCount} error={errors.shuttleCount}>
-            <input className="input" inputMode="numeric" value={form.shuttleCount} onChange={(e) => setForm({ ...form, shuttleCount: e.target.value })} />
-          </Field>
-          {money(t.settle.shuttleUnitCost, 'shuttleUnitCost', 'shuttleUnitCostCents')}
-        </div>
-        {money(t.settle.otherCost, 'otherCost', 'otherCostCents', true)}
-        <Field label={t.settle.otherLabel} optional={t.common.optional}>
-          <input className="input" value={form.otherLabel} maxLength={80} onChange={(e) => setForm({ ...form, otherLabel: e.target.value })} />
+        <Field label={t.settle.totalInput} hint={t.settle.totalHint} error={errors.total ?? errors.courtCostCents}>
+          <input className="input" inputMode="decimal" placeholder="96.00" value={total} autoFocus onChange={(e) => setTotal(e.target.value)} />
         </Field>
         <Segmented
           label={t.settle.payers}
-          value={form.payers}
-          onChange={(v) => setForm({ ...form, payers: v })}
+          value={payers}
+          onChange={setPayers}
           options={[
             { value: 'attended', label: t.settle.payersAttended },
             { value: 'confirmed', label: t.settle.payersConfirmed },
           ]}
         />
+        {hostRow ? <Check label={t.settle.hostShare} checked={!hostWaived} onChange={setHostShare} /> : null}
         {lateCancels.length > 0 ? (
           <Field label={t.settle.includeLateCancels}>
             {lateCancels.map((s) => (
@@ -194,9 +181,9 @@ export function SettlePage() {
         ) : null}
       </Card>
       <StickyBar
-        title={preview ? `${t.settle.perPlayer} ${formatCents(preview.perPlayerCents, currency, locale)}` : t.settle.preview}
-        helper={preview ? `${t.settle.total} ${formatCents(preview.totalCents, currency, locale)} · ${t.settle.payerCount} ${preview.payerCount}` : undefined}>
-        <Button large loading={finalize.isPending} disabled={!started || !preview || preview.payerCount === 0} onClick={run}>
+        title={preview && totalCents ? `${t.settle.perPlayer} ${formatCents(preview.perPlayerCents, currency, locale)}` : t.settle.preview}
+        helper={preview && totalCents ? `${t.settle.total} ${formatCents(preview.totalCents, currency, locale)} · ${t.settle.payerCount} ${preview.payerCount}` : undefined}>
+        <Button large loading={finalize.isPending} disabled={!started || !preview || preview.payerCount === 0 || !totalCents} onClick={run}>
           {t.settle.finalize}
         </Button>
       </StickyBar>

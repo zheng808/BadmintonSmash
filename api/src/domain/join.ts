@@ -61,6 +61,9 @@ export async function joinEvent(deps: Deps, eventId: string, userId: string, opt
     // Reserve a monotonic per-event sequence number (waitlist order). Gaps from failed attempts are fine.
     const reserved = await deps.store.update<{ PK: string; SK: string; signupSeq: number }>(eventKey(eventId), { add: { signupSeq: 1 } }, cond.exists('PK'));
     const seq = reserved.signupSeq;
+    // The host pays a share like everyone else but does not collect from themselves: a fixed-fee
+    // host row is recorded as already paid (auto-settled).
+    const hostSelf = userId === event.hostId;
     const fixed = target === 'confirmed' && event.fee.mode === 'fixed';
     const signup: SignupRecord = {
       eventId,
@@ -71,7 +74,11 @@ export async function joinEvent(deps: Deps, eventId: string, userId: string, opt
       seq,
       partySize: 1,
       ...(opts.note ? { note: opts.note } : {}),
-      ...(fixed ? { amountOwedCents: event.fee.fixedAmountCents ?? 0, paymentStatus: 'unpaid' as const } : {}),
+      ...(fixed
+        ? hostSelf
+          ? { amountOwedCents: event.fee.fixedAmountCents ?? 0, paymentStatus: 'paid' as const, paidAt: nowIso }
+          : { amountOwedCents: event.fee.fixedAmountCents ?? 0, paymentStatus: 'unpaid' as const }
+        : {}),
       joinedAt: nowIso,
       updatedAt: nowIso,
       startsAt: event.startsAt,
@@ -106,7 +113,7 @@ export async function joinEvent(deps: Deps, eventId: string, userId: string, opt
               lateCancel: undefined,
               attended: undefined,
               claimedPaidAt: undefined,
-              paidAt: undefined,
+              paidAt: signup.paidAt,
             },
           },
           condition: cond.in('status', ['cancelled', 'removed']),

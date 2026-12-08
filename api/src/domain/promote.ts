@@ -18,7 +18,12 @@ export async function promote(deps: Deps, eventId: string): Promise<string[]> {
     if (!next) break;
     const now = deps.now();
     const nowIso = now.toISOString();
-    const fixed = event.fee.mode === 'fixed' ? { amountOwedCents: event.fee.fixedAmountCents ?? 0, paymentStatus: 'unpaid' } : {};
+    const fixed =
+      event.fee.mode === 'fixed'
+        ? next.userId === event.hostId
+          ? { amountOwedCents: event.fee.fixedAmountCents ?? 0, paymentStatus: 'paid', paidAt: nowIso } // host: auto-settled
+          : { amountOwedCents: event.fee.fixedAmountCents ?? 0, paymentStatus: 'unpaid' }
+        : {};
     try {
       await deps.store.transact([
         {

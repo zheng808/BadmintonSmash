@@ -21,6 +21,14 @@ export function expectedCents(event: EventDetail['event'], s: Pick<Signup, 'amou
   return s.amountOwedCents ?? (event.fee.mode === 'fixed' ? event.fee.fixedAmountCents : event.fee.estimateCents);
 }
 
+/**
+ * What the API gives the host's own row when they pay a share: settled on the spot for a fixed fee
+ * (auto-paid at join) or once a finalised split recorded their share; otherwise unpaid. Used when un-waiving the host.
+ */
+export function hostShareStatus(event: EventDetail['event'], s: Pick<Signup, 'amountOwedCents'>): PaymentStatus {
+  return event.fee.mode === 'fixed' || (event.settlement !== undefined && s.amountOwedCents !== undefined) ? 'paid' : 'unpaid';
+}
+
 export type PayState = 'paid' | 'claimed' | 'unpaid' | 'waived';
 
 export function payState(s: Pick<Signup, 'paymentStatus' | 'claimedPaidAt'>): PayState {
@@ -48,10 +56,11 @@ export function PaymentCard({ detail }: { detail: EventDetail }) {
   const update = useHostUpdateSignup(event.eventId);
   if (!me.isHost || !collectsPayments(event)) return null;
   const currency = event.fee.currency;
-  const players = roster
-    .filter(isHostView)
-    .filter((s) => s.status === 'confirmed')
-    .sort((a, b) => ORDER[payState(a)] - ORDER[payState(b)] || a.seq - b.seq);
+  const confirmed = roster.filter(isHostView).filter((s) => s.status === 'confirmed');
+  // The host's own share is in the split but never collected: it stays out of the counts and sums,
+  // pinned under the list with just the "not paying a share" switch.
+  const self = confirmed.find((s) => s.userId === event.hostId);
+  const players = confirmed.filter((s) => s.userId !== event.hostId).sort((a, b) => ORDER[payState(a)] - ORDER[payState(b)] || a.seq - b.seq);
   const counts = { paid: 0, claimed: 0, unpaid: 0, waived: 0 };
   let collected = 0;
   let outstanding = 0;
@@ -66,6 +75,9 @@ export function PaymentCard({ detail }: { detail: EventDetail }) {
   }
   const set = (s: Signup, paymentStatus: PaymentStatus) => update.mutate({ userId: s.userId, input: { paymentStatus } });
   const estimateOnly = event.fee.mode === 'settle_after' && !event.settlement && event.fee.estimateCents !== undefined;
+  const selfWaived = self?.paymentStatus === 'waived';
+  const selfCents = self ? expectedCents(event, self) : undefined;
+  const selfBusy = self !== undefined && update.isPending && update.variables?.userId === self.userId;
 
   return (
     <Card>
@@ -111,7 +123,35 @@ export function PaymentCard({ detail }: { detail: EventDetail }) {
             </div>
           );
         })}
+        {self ? (
+          <div className="item" data-self>
+            <Avatar id={self.userId} name={self.displayName} />
+            <span className="grow">
+              <span className="name">
+                {self.displayName}
+                <span className="caption muted">{t.pay.self}</span>
+              </span>
+              <div className="caption muted num">{!selfWaived && selfCents !== undefined ? formatCents(selfCents, currency, locale) : ''}</div>
+            </span>
+            {selfWaived ? (
+              <>
+                <Chip>{t.payment.waived}</Chip>
+                <Button variant="ghost" small loading={selfBusy} onClick={() => set(self, hostShareStatus(event, self))}>
+                  {t.pay.unwaive}
+                </Button>
+              </>
+            ) : (
+              <>
+                {self.paymentStatus === 'paid' ? <Chip tone="ok">{t.payment.paid}</Chip> : null}
+                <Button variant="ghost" small loading={selfBusy} onClick={() => set(self, 'waived')}>
+                  {t.pay.waive}
+                </Button>
+              </>
+            )}
+          </div>
+        ) : null}
       </div>
+      {self ? <div className="caption muted">{selfWaived ? t.pay.selfWaivedNote : t.pay.selfNote}</div> : null}
     </Card>
   );
 }

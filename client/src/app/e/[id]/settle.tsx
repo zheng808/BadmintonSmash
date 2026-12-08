@@ -3,7 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { useEvent, useFinalize, useMe, useSettlement } from '@/api/hooks';
+import { useEvent, useFinalize, useSettlement } from '@/api/hooks';
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
@@ -18,7 +18,6 @@ import { MoneyField } from '@/components/MoneyField';
 import { Screen } from '@/components/Screen';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { SwitchRow } from '@/components/SwitchRow';
-import { TextField } from '@/components/TextField';
 import { Radius, Spacing, StickyBarHeight } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
@@ -34,16 +33,12 @@ export default function SettleScreen() {
   const dialog = useDialog();
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useEvent(id);
-  const me = useMe();
   const isHost = !!q.data?.me.isHost;
   const existing = useSettlement(id, isHost);
   const finalize = useFinalize(id);
 
-  const [courtCostCents, setCourtCostCents] = useState<number | undefined>(0);
-  const [shuttleCount, setShuttleCount] = useState('0');
-  const [shuttleUnitCostCents, setShuttleUnitCostCents] = useState<number | undefined>();
-  const [otherCostCents, setOtherCostCents] = useState<number | undefined>(0);
-  const [otherLabel, setOtherLabel] = useState('');
+  /** Owner decision: settlement is one total, no breakdown. */
+  const [totalCents, setTotalCents] = useState<number | undefined>();
   const [payers, setPayers] = useState<PayerRule>('attended');
   const [includeLateCancels, setIncludeLateCancels] = useState<string[]>([]);
   const [perPlayerOverrideCents, setPerPlayerOverrideCents] = useState<number | undefined>();
@@ -58,22 +53,17 @@ export default function SettleScreen() {
     if (seeded || existing.isLoading) return;
     const s = existing.data;
     if (s) {
-      setCourtCostCents(s.courtCostCents);
-      setShuttleCount(String(s.shuttleCount));
-      setShuttleUnitCostCents(s.shuttleUnitCostCents);
-      setOtherCostCents(s.otherCostCents);
-      setOtherLabel(s.otherLabel ?? '');
+      setTotalCents(s.totalCents);
       setPayers(s.payers);
       setIncludeLateCancels(s.includeLateCancels);
       setPerPlayerOverrideCents(s.perPlayerOverrideCents);
       setOverrides(s.overrides);
       setShowOverrides(Object.keys(s.overrides).length > 0 || s.perPlayerOverrideCents !== undefined);
       setSeeded(true);
-    } else if (me.data || me.isError) {
-      setShuttleUnitCostCents(me.data?.eventDefaults?.shuttleUnitCostCents);
+    } else {
       setSeeded(true);
     }
-  }, [seeded, existing.isLoading, existing.data, me.data, me.isError]);
+  }, [seeded, existing.isLoading, existing.data]);
 
   if (q.isLoading || (isHost && existing.isLoading)) {
     return (
@@ -102,12 +92,11 @@ export default function SettleScreen() {
   const canSettle = Date.now() >= Date.parse(event.startsAt) && event.status !== 'cancelled' && event.status !== 'draft';
   const lateCancels = signups.filter((s) => s.status === 'cancelled' && s.lateCancel);
   const payerIds = selectPayers(signups, payers, includeLateCancels);
-  const shuttles = /^\d+$/.test(shuttleCount) ? Number(shuttleCount) : 0;
   const result = computeSettlement({
-    courtCostCents: courtCostCents ?? 0,
-    shuttleCount: shuttles,
-    shuttleUnitCostCents: shuttleUnitCostCents ?? 0,
-    otherCostCents: otherCostCents ?? 0,
+    courtCostCents: totalCents ?? 0,
+    shuttleCount: 0,
+    shuttleUnitCostCents: 0,
+    otherCostCents: 0,
     payerIds,
     perPlayerOverrideCents,
     overrides,
@@ -127,11 +116,10 @@ export default function SettleScreen() {
 
   const buildInput = () => {
     const candidate = {
-      courtCostCents: courtCostCents ?? 0,
-      shuttleCount: shuttles,
-      shuttleUnitCostCents: shuttleUnitCostCents ?? 0,
-      otherCostCents: otherCostCents ?? 0,
-      otherLabel: otherLabel.trim() || undefined,
+      courtCostCents: totalCents ?? 0,
+      shuttleCount: 0,
+      shuttleUnitCostCents: 0,
+      otherCostCents: 0,
       payers,
       includeLateCancels,
       perPlayerOverrideCents,
@@ -196,11 +184,7 @@ export default function SettleScreen() {
       {finalize.isError ? <ErrorBanner message={errorMessage(finalize.error)} /> : null}
 
       <FormSection title={t.settle.title}>
-        <MoneyField label={t.settle.courtCost} cents={courtCostCents} onChangeCents={setCourtCostCents} currency={currency} error={errors.courtCostCents} />
-        <TextField label={t.settle.shuttles} value={shuttleCount} onChangeText={setShuttleCount} keyboardType="number-pad" error={errors.shuttleCount} />
-        <MoneyField label={t.settle.shuttleUnitCost} cents={shuttleUnitCostCents} onChangeCents={setShuttleUnitCostCents} currency={currency} error={errors.shuttleUnitCostCents} />
-        <MoneyField label={t.settle.other} cents={otherCostCents} onChangeCents={setOtherCostCents} currency={currency} optional={t.common.optional} />
-        {otherCostCents ? <TextField label={t.settle.otherLabel} value={otherLabel} onChangeText={setOtherLabel} maxLength={80} /> : null}
+        <MoneyField label={t.settle.totalCost} cents={totalCents} onChangeCents={setTotalCents} currency={currency} error={errors.courtCostCents} autoFocus={!existing.data} />
       </FormSection>
 
       <FormSection title={t.settle.payers}>

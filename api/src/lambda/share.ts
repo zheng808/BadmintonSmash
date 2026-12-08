@@ -17,15 +17,14 @@ const fixedWebUrl = process.env.APP_WEB_URL;
 const events = new EventsRepo(new DynamoStore(createDocumentClient({ region: config.region }), config.tableName));
 const s3 = new S3Client({ region: config.region });
 
-const TEMPLATE_TTL_MS = 60_000;
-let template: { html: string; at: number } | undefined;
-
+/**
+ * Always read the current shell. A web publish replaces the hashed asset files, so a cached copy of
+ * index.html from before the publish points at scripts that no longer exist (blank page). The
+ * CloudFront cache in front of this function (60 s) absorbs the load; S3 reads of a few KB are cheap.
+ */
 async function loadTemplate(): Promise<string> {
-  if (template && Date.now() - template.at < TEMPLATE_TTL_MS) return template.html;
   const out = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: 'index.html' }));
-  const html = (await out.Body?.transformToString('utf-8')) ?? '';
-  template = { html, at: Date.now() };
-  return html;
+  return (await out.Body?.transformToString('utf-8')) ?? '';
 }
 
 const EVENT_PATH = /^\/e\/([A-Za-z0-9_-]{6,64})\/?$/;

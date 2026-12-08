@@ -165,7 +165,8 @@ export default function EventDetailScreen() {
 
   const feeText = (() => {
     const c = event.fee.currency;
-    if (settlementDone && event.settlement) return t.event.feeFinalized(formatCents(event.settlement.perPlayerCents, c));
+    const settledCents = event.settledPerPlayerCents ?? event.settlement?.perPlayerCents;
+    if (settledCents !== undefined) return t.event.feeFinalized(formatCents(settledCents, c));
     if (event.fee.mode === 'fixed' && event.fee.fixedAmountCents !== undefined) return t.event.feeFixed(formatCents(event.fee.fixedAmountCents, c));
     if (event.fee.estimateCents !== undefined) return t.event.feeEstimate(formatCents(event.fee.estimateCents, c));
     return t.event.feeSettleAfter;

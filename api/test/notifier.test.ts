@@ -47,7 +47,7 @@ describe('notifier', () => {
     const handler = createNotifierHandler(ctx.deps, sender);
     await handler(sqs(domainEvent({ type: 'signup.waitlisted', eventId, userIds: ['p2'], eventVersion: 3, dedupeSuffix: 'x', now: ctx.clock.now })));
     expect(sender.sent).toHaveLength(0);
-    await handler(sqs(domainEvent({ type: 'fee.finalized', eventId, userIds: ['p2', 'p1'], eventVersion: 4, dedupeSuffix: 1, payload: { amounts: { p2: 1040, p1: 1040 } }, now: ctx.clock.now })));
+    await handler(sqs(domainEvent({ type: 'fee.finalized', eventId, userIds: ['p2', 'p1'], eventVersion: 4, dedupeSuffix: 'synthetic', payload: { amounts: { p2: 1040, p1: 1040 } }, now: ctx.clock.now })));
     expect(sender.sent.map((e) => e.to).sort()).toEqual(['p1@test.dev', 'p2@test.dev']);
     expect(sender.sent[0]!.subject).toContain('$10.40');
     expect(sender.sent[0]!.text).toContain('e-Transfer');
@@ -120,10 +120,12 @@ describe('notifier', () => {
     const fin = await call(ctx, 'POST', `/v1/events/${eventId}/settlement/finalize`, { user: 'host', body: { courtCostCents: 3000, shuttleCount: 0, shuttleUnitCostCents: 0 } });
     expect(fin.status).toBe(200);
     await handler(sqs(ctx.publisher.ofType('fee.finalized').at(-1)));
-    // payers are the 3 confirmed players (host, p1, p2): $30 / 3. p1/p2 already have fee.finalized:v1 markers from the earlier test.
+    // Payers are host, p1 and p2 ($30 / 3); the host's share is auto-settled so only p1/p2 get a "you owe" email.
     expect(sender.sent.find((e) => e.to === 'p3@test.dev')).toBeUndefined();
-    const toHost = sender.sent.find((e) => e.to === 'host@test.dev');
-    expect(toHost?.subject).toContain('$10.00');
-    expect(toHost?.text).toContain('e-Transfer: host@test.dev');
+    expect(sender.sent.find((e) => e.to === 'host@test.dev')).toBeUndefined();
+    const toP1 = sender.sent.find((e) => e.to === 'p1@test.dev');
+    expect(toP1?.subject).toContain('$10.00');
+    expect(toP1?.text).toContain('e-Transfer: host@test.dev');
+    expect(sender.sent.find((e) => e.to === 'p2@test.dev')?.subject).toContain('$10.00');
   });
 });

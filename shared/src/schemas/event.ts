@@ -97,6 +97,9 @@ export const Event = z.object({
   visibility: Visibility,
   status: EventStatus,
   settlement: Settlement.optional(),
+  /** Final per-player share once settled; public-safe (the full settlement stays host-only). */
+  settledPerPlayerCents: Cents.optional(),
+  settledAt: IsoDateTime.optional(),
   confirmedCount: z.number().int().min(0),
   waitlistCount: z.number().int().min(0),
   version: z.number().int().min(1),
@@ -113,6 +116,7 @@ export const EventSummary = Event.pick({
   eventId: true, hostId: true, hostDisplayName: true, title: true, venue: true,
   startsAt: true, endsAt: true, timezone: true, capacity: true, visibility: true,
   status: true, fee: true, level: true, confirmedCount: true, waitlistCount: true,
+  settledPerPlayerCents: true, settledAt: true,
 }).extend({
   mySignupStatus: SignupStatus.optional(),
   myAmountOwedCents: Cents.optional(),

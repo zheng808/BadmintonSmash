@@ -123,8 +123,8 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 |---|---|---|
 | FEE-1 | **Fixed** mode: every confirmed player owes the fixed amount from the moment they are confirmed. | P0 |
 | FEE-2 | **Settle after** mode: amount owed is unknown until the host finalises. The event page shows "Cost split after the session" and, optionally, a host-entered estimate. | P0 |
-| FEE-3 | Settlement form (host, any time after event start): court cost, number of shuttlecocks used, cost per shuttlecock (prefilled from the host's last settlement), other costs with a label, and who pays: **attended players** (default) or **all confirmed players**. Late-cancelled players can be toggled in individually. | P0 |
-| FEE-4 | The app computes total = court + shuttles × unit cost + other, and per-player share = ceil(total ÷ payer count) in cents. The host sees the breakdown and can override the per-player amount or an individual player's amount before finalising. | P0 |
+| FEE-3 | Settlement form (host, any time after event start): **one total cost** for the session (court plus shuttles plus anything else, entered as a single amount), and who pays: **attended players** (default) or **all confirmed players**. Late-cancelled players can be toggled in individually. The API still accepts an itemised breakdown (court, shuttles × unit cost, other) for clients that want it; the apps send the total as a single line. | P0 |
+| FEE-4 | Per-player share = ceil(total ÷ payer count) in cents, shown live as 总费用 / 人数 / 每人. The host can override the per-player amount or an individual player's amount before finalising. | P0 |
 | FEE-5 | On **Finalise**, each payer's signup gets an amount owed and status **unpaid**; players are notified with the amount and the host's payment handles. Finalising can be re-done (amounts recalculated for unpaid players; paid players keep their recorded amount and a warning is shown if it differs). | P0 |
 | FEE-6 | Host can mark each player **paid**, **unpaid**, or **waived** at any time after they are confirmed, before or after settlement (for settle-after events the amount is filled in at settlement; an estimate is used until then). Players can tap "I've paid" as soon as they are confirmed; it sets a **claimed paid** flag, notifies the host, and shows as 已标记，待组织者确认 until the host confirms. | P0 |
 | FEE-7 | Event page shows a 收款 card to the host whenever a fee is fixed, an estimate exists, or settlement is finalised: 已收 n · 待确认 n · 未付 n and one row per confirmed player (tap to mark paid, claims highlighted, waive from the row sheet). | P0 |
@@ -161,7 +161,7 @@ Requirement IDs are stable and referenced from acceptance criteria and tests.
 
 ## 6. Business rules and edge cases
 
-1. **Host counts toward capacity** when "I'm playing" is on (EVT-11).
+1. **Host counts toward capacity** when "I'm playing" is on (EVT-11), and **pays a share like everyone else** by default: the host's own row is marked paid automatically (they do not collect from themselves) and is left out of the host's collection totals. A host who is not paying a share marks their own row 免付, which removes them from the split.
 2. **Capacity reduce**: rejected if below confirmed count. Host must remove players first.
 3. **Capacity increase**: promotes from waitlist in position order until full.
 4. **Simultaneous joins**: resolved by a conditional write on the event's confirmed count; losers are waitlisted (SGN-2). Never over-subscribe.

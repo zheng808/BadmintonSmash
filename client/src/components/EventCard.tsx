@@ -47,6 +47,13 @@ export function EventCard({ item }: { item: EventSummary }) {
   const cancelled = item.status === 'cancelled';
   const left = spotsLeft(item);
   const spotsCaption = left > 0 ? t.share.spotsLeft(left) : t.share.full(item.waitlistCount);
+  const feeText = (() => {
+    const c = item.fee.currency;
+    if (item.settledPerPlayerCents !== undefined) return t.event.feeFinalized(formatCents(item.settledPerPlayerCents, c));
+    if (item.fee.mode === 'fixed' && item.fee.fixedAmountCents !== undefined) return t.event.feeFixed(formatCents(item.fee.fixedAmountCents, c));
+    if (item.fee.estimateCents !== undefined) return t.event.feeEstimate(formatCents(item.fee.estimateCents, c));
+    return t.event.feeSettleAfter;
+  })();
   const myPill = (() => {
     if (item.myAmountOwedCents !== undefined && item.myAmountOwedCents > 0 && item.myPaymentStatus !== 'paid' && item.myPaymentStatus !== 'waived') {
       return <Pill label={t.event.youOwe(formatCents(item.myAmountOwedCents, item.fee.currency))} variant="unpaid" />;
@@ -88,6 +95,12 @@ export function EventCard({ item }: { item: EventSummary }) {
           <Icon name="time-outline" size={16} />
           <AppText variant="caption" tabular numberOfLines={1} style={styles.metaText}>
             {timeRange(item.startsAt, item.endsAt, item.timezone, locale)}
+          </AppText>
+        </View>
+        <View style={styles.meta}>
+          <Icon name="cash-outline" size={16} />
+          <AppText variant="caption" tabular numberOfLines={1} style={styles.metaText}>
+            {feeText}
           </AppText>
         </View>
         {item.hostDisplayName ? (

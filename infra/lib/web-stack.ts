@@ -60,14 +60,28 @@ export class WebStack extends Stack {
     const shareUrl = this.shareFunction.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.NONE });
     // CloudFront replaces Host with the origin's own host name; stash the viewer's so the Lambda can
     // build absolute og:url / og:image values without referencing the distribution (which would be circular).
+    // With a custom domain, every other host name (the raw CloudFront domain, www) is redirected to
+    // the canonical origin: the API's CORS list and the Cognito callbacks only contain the canonical
+    // URL, so a page served from the old address would load but fail every API call.
+    const redirectSnippet = config.domain
+      ? `var host = r.headers.host && r.headers.host.value; if (host && host !== '${config.domain}') { var qs = ''; var keys = Object.keys(r.querystring || {}); if (keys.length) { var parts = []; for (var i = 0; i < keys.length; i++) { parts.push(encodeURIComponent(keys[i]) + '=' + encodeURIComponent(r.querystring[keys[i]].value)); } qs = '?' + parts.join('&'); } return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: 'https://${config.domain}' + r.uri + qs }, 'cache-control': { value: 'max-age=300' } } }; } `
+      : '';
     const viewerHost = new cloudfront.Function(this, 'ViewerHost', {
       functionName: `smash-${config.env}-viewer-host`,
-      comment: 'Copies the viewer Host header to x-forwarded-host for the share page Lambda',
+      comment: 'Canonical-host redirect, then copies the viewer Host header to x-forwarded-host for the share page Lambda',
       runtime: cloudfront.FunctionRuntime.JS_2_0,
       code: cloudfront.FunctionCode.fromInline(
-        "function handler(event) { var r = event.request; r.headers['x-forwarded-host'] = { value: r.headers.host.value }; return r; }",
+        `function handler(event) { var r = event.request; ${redirectSnippet}r.headers['x-forwarded-host'] = { value: r.headers.host.value }; return r; }`,
       ),
     });
+    const canonicalRedirect = config.domain
+      ? new cloudfront.Function(this, 'CanonicalRedirect', {
+          functionName: `smash-${config.env}-canonical-redirect`,
+          comment: `Redirects any host other than ${config.domain} to the canonical origin`,
+          runtime: cloudfront.FunctionRuntime.JS_2_0,
+          code: cloudfront.FunctionCode.fromInline(`function handler(event) { var r = event.request; ${redirectSnippet}return r; }`),
+        })
+      : undefined;
     const shareCache = new cloudfront.CachePolicy(this, 'ShareCache', {
       cachePolicyName: `smash-${config.env}-share`,
       comment: 'Share page: short TTL so spots-left stays fresh; keyed on path only',
@@ -96,6 +110,9 @@ export class WebStack extends Stack {
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
         compress: true,
         responseHeadersPolicy: responseHeaders,
+        ...(canonicalRedirect
+          ? { functionAssociations: [{ function: canonicalRedirect, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }] }
+          : {}),
       },
       additionalBehaviors: {
         '/e/*': {

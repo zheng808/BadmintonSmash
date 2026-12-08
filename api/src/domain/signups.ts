@@ -33,8 +33,8 @@ export async function hostUpdateSignup(deps: Deps, eventId: string, hostId: stri
     // fall back to the fixed fee or the host's estimate; otherwise the status alone is recorded.
     set.paymentStatus = input.paymentStatus;
     set.paidAt = input.paymentStatus === 'paid' ? nowIso : undefined;
-    if (input.paymentStatus === 'paid' && signup.amountOwedCents === undefined && input.amountOwedCents === undefined) {
-      const fallback = event.fee.fixedAmountCents ?? event.fee.estimateCents;
+    if (signup.amountOwedCents === undefined && input.amountOwedCents === undefined) {
+      const fallback = input.paymentStatus === 'paid' ? (event.fee.fixedAmountCents ?? event.fee.estimateCents) : event.fee.fixedAmountCents;
       if (fallback !== undefined) set.amountOwedCents = fallback;
     }
   }

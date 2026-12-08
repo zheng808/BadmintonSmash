@@ -9,7 +9,7 @@ export async function getMoney(deps: Deps, userId: string): Promise<MoneySummary
   const owed: OwedItem[] = [];
   for (const s of signups) {
     const e = events.get(s.eventId);
-    if (!e || e.status === 'cancelled') continue;
+    if (!e || e.status === 'cancelled' || e.hostId === userId) continue; // nobody owes themselves
     const host = hosts.get(e.hostId);
     owed.push({
       eventId: e.eventId,
@@ -31,25 +31,31 @@ export async function getMoney(deps: Deps, userId: string): Promise<MoneySummary
   const owedToMe: OwedToMeItem[] = [];
   for (const e of hosted.items) {
     if (e.status === 'cancelled' || e.status === 'draft') continue;
-    if (!e.settlement && e.fee.mode !== 'fixed') continue;
+    // Every event that collects money: fixed fee, a settle-after estimate, or a finalised settlement.
+    const collects = e.fee.mode === 'fixed' || e.fee.estimateCents !== undefined || e.settlement !== undefined;
+    if (!collects) continue;
+    const fallbackCents = e.fee.fixedAmountCents ?? e.fee.estimateCents ?? 0;
     const roster = await deps.signups.listByEvent(e.eventId);
+    const rows = roster.filter(
+      (s) => (s.status === 'confirmed' || (s.status === 'cancelled' && s.amountOwedCents !== undefined))
+        && s.userId !== e.hostId, // the host's own share is in the split but is never collected
+    );
+    if (rows.length === 0) continue;
     let collected = 0, outstanding = 0, waived = 0, paidCount = 0, unpaidCount = 0, claimedCount = 0;
-    for (const s of roster) {
-      const amt = s.amountOwedCents ?? 0;
-      if (amt <= 0) continue;
-      if (s.paymentStatus === 'paid') { collected += amt; paidCount++; }
-      else if (s.paymentStatus === 'waived') waived += amt;
+    for (const s of rows) {
+      if (s.paymentStatus === 'paid') { collected += s.amountOwedCents ?? 0; paidCount++; }
+      else if (s.paymentStatus === 'waived') waived += s.amountOwedCents ?? 0;
       else {
-        outstanding += amt;
+        outstanding += s.amountOwedCents ?? fallbackCents;
         unpaidCount++;
         if (s.claimedPaidAt) claimedCount++;
       }
     }
-    if (collected + outstanding + waived === 0) continue;
     owedToMe.push({
       eventId: e.eventId, title: e.title, startsAt: e.startsAt, timezone: e.timezone, currency: e.fee.currency,
       collectedCents: collected, outstandingCents: outstanding, waivedCents: waived, paidCount, unpaidCount, claimedCount,
     });
   }
+  owedToMe.sort((a, b) => (a.startsAt < b.startsAt ? 1 : a.startsAt > b.startsAt ? -1 : 0));
   return { owed, owedToMe };
 }

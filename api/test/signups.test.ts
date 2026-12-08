@@ -168,7 +168,7 @@ describe('fixed fee', () => {
   it('sets the amount at confirmation and promotion, rewrites unpaid on fee change', async () => {
     const d = await createEvent(ctx, 'host', { capacity: 2, fee: { mode: 'fixed', currency: 'CAD', fixedAmountCents: 1500 } });
     const id = d.event.eventId;
-    expect(d.me.signup?.amountOwedCents).toBe(1500);
+    expect(d.me.signup).toMatchObject({ amountOwedCents: 1500, paymentStatus: 'paid', paidAt: expect.any(String) }); // host: auto-settled
     const [a, b] = await users(ctx, 'f', 2);
     const ra = await join(ctx, id, a!);
     expect(ra.body.signup).toMatchObject({ amountOwedCents: 1500, paymentStatus: 'unpaid' });
@@ -181,12 +181,33 @@ describe('fixed fee', () => {
     const changed = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { fee: { mode: 'fixed', currency: 'CAD', fixedAmountCents: 1800 } } });
     expect(changed.status).toBe(200);
     const rows = Object.fromEntries(changed.body.roster.map((s: { userId: string }) => [s.userId, s]));
-    expect(rows['host'].amountOwedCents).toBe(1800);
-    expect(rows[b!].amountOwedCents).toBe(1500); // paid players keep their recorded amount
+    expect(rows['host']).toMatchObject({ paymentStatus: 'paid', amountOwedCents: 1500 }); // paid rows keep their recorded amount
+    expect(rows[b!].amountOwedCents).toBe(1500);
+    // The host may still flip their own row (e.g. to track a share they really owe someone).
+    const hostPays = await call(ctx, 'PATCH', `/v1/events/${id}/signups/host`, { user: 'host', body: { paymentStatus: 'unpaid' } });
+    expect(hostPays.body.signup).toMatchObject({ paymentStatus: 'unpaid', amountOwedCents: 1500 });
+    expect(hostPays.body.signup.paidAt).toBeUndefined();
     const toSettle = await call(ctx, 'PATCH', `/v1/events/${id}`, { user: 'host', body: { fee: { mode: 'settle_after', currency: 'CAD' } } });
     const rows2 = Object.fromEntries(toSettle.body.roster.map((s: { userId: string }) => [s.userId, s]));
     expect(rows2['host'].amountOwedCents).toBeUndefined();
+    expect(rows2['host'].paymentStatus).toBeUndefined();
     expect(rows2[b!].paymentStatus).toBe('paid');
+  });
+});
+
+describe('host self-signup', () => {
+  it('a host promoted from their own waitlist is auto-settled on a fixed-fee event', async () => {
+    const d = await createEvent(ctx, 'host', { capacity: 1, hostIsPlaying: false, fee: { mode: 'fixed', currency: 'CAD', fixedAmountCents: 900 } });
+    const id = d.event.eventId;
+    const [p] = await users(ctx, 'hw', 1);
+    expect((await join(ctx, id, p!)).body.signup).toMatchObject({ status: 'confirmed', amountOwedCents: 900, paymentStatus: 'unpaid' });
+    const hostJoin = await join(ctx, id, 'host');
+    expect(hostJoin.body.signup.status).toBe('waitlisted');
+    expect(hostJoin.body.signup.paymentStatus).toBeUndefined();
+    await call(ctx, 'DELETE', `/v1/events/${id}/signups/me`, { user: p });
+    const after = await detail(ctx, id, 'host');
+    expect(after.me.signup).toMatchObject({ status: 'confirmed', paymentStatus: 'paid', amountOwedCents: 900, paidAt: expect.any(String) });
+    expect(after.event.confirmedCount).toBe(1);
   });
 });
 

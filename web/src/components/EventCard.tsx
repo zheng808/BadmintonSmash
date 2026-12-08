@@ -5,15 +5,15 @@ import { IconClock, IconPin, IconUser } from '@/components/Icons';
 import { LevelChip } from '@/components/LevelChip';
 import { Chip, Meter } from '@/components/ui';
 import { useLocale, useT } from '@/i18n';
-import { formatCents, formatDateParts, formatTime } from '@/lib/format';
+import { feeText } from '@/lib/fee';
+import { formatDateParts, formatTime } from '@/lib/format';
 
 export function EventCard({ e }: { e: EventSummary }) {
   const t = useT();
   const locale = useLocale();
   const d = formatDateParts(e.startsAt, e.timezone, locale);
   const left = e.capacity - e.confirmedCount;
-  const fee =
-    e.fee.mode === 'fixed' && e.fee.fixedAmountCents !== undefined ? t.event.feeFixed(formatCents(e.fee.fixedAmountCents, e.fee.currency, locale)) : t.event.feeSettleAfter;
+  const fee = feeText(e, t, locale, false);
   const spots = left > 0 ? t.event.spotsLeft(left) : `${t.event.full}${e.waitlistCount > 0 ? ` · ${t.event.waitlistCount(e.waitlistCount)}` : ''}`;
   return (
     <Link to={`/e/${e.eventId}`} className="event-card">
