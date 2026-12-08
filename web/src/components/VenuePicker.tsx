@@ -54,7 +54,9 @@ export function VenuePicker({ value, onChange, error }: Props) {
   const t = useT();
   const locale = useLocale();
   const hasMaps = env.googleMapsKey.length > 0;
-  const [manual, setManual] = useState(!hasMaps);
+  // A venue typed by hand (a name without a Google place) must show its fields, never an empty search box.
+  const typedByHand = value.name.trim().length > 0 && !value.placeId;
+  const [manual, setManual] = useState(!hasMaps || typedByHand);
   const [mapsFailed, setMapsFailed] = useState(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const onChangeRef = useRef(onChange);
@@ -99,6 +101,10 @@ export function VenuePicker({ value, onChange, error }: Props) {
       element?.remove();
     };
   }, [hasMaps, manual, locale]);
+
+  useEffect(() => {
+    if (typedByHand) setManual(true);
+  }, [typedByHand]);
 
   const picked = !!value.placeId;
 

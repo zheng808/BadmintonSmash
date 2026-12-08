@@ -14,6 +14,8 @@ export interface JoinOptions {
   force?: boolean;
   /** Skip the confirmation email (host joining their own event). */
   silent?: boolean;
+  /** Host-added friend without an account: no profile row; `userId` is a placeholder id. */
+  friendName?: string;
 }
 
 export interface JoinOutcome {
@@ -37,7 +39,7 @@ export async function computePosition(deps: Deps, eventId: string, userId: strin
  * conditional transaction on the event counters (design §5.3); on contention we re-read and retry.
  */
 export async function joinEvent(deps: Deps, eventId: string, userId: string, opts: JoinOptions = {}): Promise<JoinOutcome> {
-  const profile = await ensureProfile(deps, userId);
+  const profile: { displayName: string; skillLevel?: SignupRecord['skillLevel'] } = opts.friendName !== undefined ? { displayName: opts.friendName } : await ensureProfile(deps, userId);
   let lastEvent: EventRecord | undefined;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const event = await deps.events.get(eventId, true);
@@ -77,6 +79,7 @@ export async function joinEvent(deps: Deps, eventId: string, userId: string, opt
       userId,
       displayName: profile.displayName,
       ...(profile.skillLevel ? { skillLevel: profile.skillLevel } : {}),
+      ...(opts.friendName !== undefined ? { addedByHost: true } : {}),
       status: target,
       seq,
       partySize: 1,

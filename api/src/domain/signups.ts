@@ -1,5 +1,6 @@
 import type { HostUpdateSignupInput, JoinResult, Signup, UpdateMySignupInput } from '@badmintonsmash/shared';
 import { Signup as SignupSchema } from '@badmintonsmash/shared';
+import { nanoid } from 'nanoid';
 import type { Deps } from '../deps';
 import { conflict, notFound } from '../errors';
 import { domainEvent } from '../notify/publisher';
@@ -112,5 +113,14 @@ export async function hostAddSignupByEmail(deps: Deps, eventId: string, hostId: 
   if (!targetId) throw notFound('No account with that email');
   await ensureProfile(deps, targetId);
   const out = await joinEvent(deps, eventId, targetId, { force: true });
+  return { signup: toSignupDto(out.signup), ...(out.position !== undefined ? { position: out.position } : {}) };
+}
+
+/** Host adds a friend by name only: a placeholder signup (no account, no notifications) that takes a spot like anyone else. */
+export async function hostAddSignupByName(deps: Deps, eventId: string, hostId: string, displayName: string): Promise<JoinResult> {
+  const event = await deps.events.get(eventId, true);
+  if (!event) throw notFound('Event');
+  assertHost(event, hostId);
+  const out = await joinEvent(deps, eventId, `friend_${nanoid(10)}`, { force: true, silent: true, friendName: displayName });
   return { signup: toSignupDto(out.signup), ...(out.position !== undefined ? { position: out.position } : {}) };
 }

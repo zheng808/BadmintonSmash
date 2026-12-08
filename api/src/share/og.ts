@@ -3,7 +3,7 @@
  * from the event, so a link pasted into WeChat, iMessage or WhatsApp previews as the session
  * rather than as "BadmintonSmash". Pure: no I/O, so it is unit-testable.
  */
-import { formatEventRange, spotsLeft, type EventPublic } from '@badmintonsmash/shared';
+import { formatCents, formatEventRange, spotsLeft, type EventPublic } from '@badmintonsmash/shared';
 
 export interface ShareMeta {
   title: string;
@@ -24,7 +24,7 @@ const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<':
 const trimSlash = (s: string) => s.replace(/\/+$/, '');
 
 /** Title + description shown in the link card; bilingual because the groups are. */
-export function shareMeta(event: Pick<EventPublic, 'eventId' | 'title' | 'startsAt' | 'endsAt' | 'timezone' | 'venue' | 'capacity' | 'confirmedCount' | 'waitlistCount' | 'status' | 'hostDisplayName'>, opts: ShareHtmlOptions): ShareMeta {
+export function shareMeta(event: Pick<EventPublic, 'eventId' | 'title' | 'startsAt' | 'endsAt' | 'timezone' | 'venue' | 'capacity' | 'confirmedCount' | 'waitlistCount' | 'status' | 'hostDisplayName' | 'fee' | 'settledPerPlayerCents'>, opts: ShareHtmlOptions): ShareMeta {
   const when = formatEventRange(event.startsAt, event.endsAt, event.timezone, 'zh-CN');
   const left = spotsLeft(event);
   const spots =
@@ -33,9 +33,15 @@ export function shareMeta(event: Pick<EventPublic, 'eventId' | 'title' | 'starts
     : event.status === 'closed' ? '报名已截止 / Sign-ups closed'
     : left > 0 ? `还剩 ${left} 位 / ${left} spot${left === 1 ? '' : 's'} left`
     : `已满${event.waitlistCount ? `，候补 ${event.waitlistCount} 人` : ''} / Full${event.waitlistCount ? `, ${event.waitlistCount} waitlisted` : ''}`;
+  const money = (c: number) => formatCents(c, event.fee.currency);
+  const fee =
+    event.settledPerPlayerCents !== undefined ? `人均 ${money(event.settledPerPlayerCents)} / ${money(event.settledPerPlayerCents)} each`
+    : event.fee.mode === 'fixed' && event.fee.fixedAmountCents !== undefined ? `${money(event.fee.fixedAmountCents)}/人 / per person`
+    : event.fee.estimateCents !== undefined ? `约 ${money(event.fee.estimateCents)}/人 / est. per person`
+    : undefined;
   return {
     title: `${event.title} · ${event.venue.name}`,
-    description: `${when} · ${spots} · 主办 ${event.hostDisplayName}`,
+    description: `${when}${fee ? ` · ${fee}` : ''} · ${spots} · 主办 ${event.hostDisplayName}`,
     url: `${trimSlash(opts.appWebUrl)}/e/${event.eventId}`,
     image: opts.imageUrl,
   };

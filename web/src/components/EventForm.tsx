@@ -1,5 +1,7 @@
 import {
   COMMON_TIMEZONES,
+  DEFAULT_TIMEZONE,
+  effectiveTimeZone,
   CreateEventInput,
   Currency,
   UpdateEventInput,
@@ -13,7 +15,7 @@ import {
   type Venue,
   type Visibility,
 } from '@badmintonsmash/shared';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { api } from '@/api/client';
@@ -63,7 +65,7 @@ function defaults(me: Profile | undefined): FormState {
     venue: { name: '' },
     startsAt: start,
     endsAt: addHoursIso(start, 2),
-    timezone: me?.eventDefaults?.timezone ?? deviceTimezone(),
+    timezone: me?.eventDefaults?.timezone ?? DEFAULT_TIMEZONE,
     capacity: '12',
     courts: '',
     level: '',
@@ -137,6 +139,24 @@ function shiftInput(input: CreateEventInput, weeks: number): CreateEventInput {
 }
 
 const INT = /^\d+$/;
+/** The unsaved create form survives reloads, remounts and render errors; cleared once the session is created. */
+const DRAFT_KEY = 'draft:event-new';
+function readDraft(): FormState | undefined {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    const d = raw ? (JSON.parse(raw) as FormState) : undefined;
+    return d && typeof d.title === 'string' && d.venue && typeof d.venue.name === 'string' ? d : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function clearDraft(): void {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // private mode
+  }
+}
 /** Optional fields the PATCH contract clears with `null`. */
 const NULLABLE_ON_UPDATE = new Set(['description', 'courts', 'level', 'shuttleBrand', 'signupOpensAt', 'signupClosesAt', 'cancelDeadlineHours']);
 
@@ -144,7 +164,27 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
   const t = useT();
   const toast = useToast();
   const navigate = useNavigate();
-  const [s, setS] = useState<FormState>(() => (initial ? fromEvent(initial) : defaults(me)));
+  const [s, setS] = useState<FormState>(() => (initial ? fromEvent(initial) : (mode === 'create' ? readDraft() : undefined) ?? defaults(me)));
+  // Fields the user has typed in; late-arriving defaults (the profile) never overwrite these.
+  const touched = useRef(new Set<keyof FormState>());
+  useEffect(() => {
+    if (mode !== 'create') return;
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(s));
+    } catch {
+      // private mode
+    }
+  }, [mode, s]);
+  useEffect(() => {
+    if (mode !== 'create' || !me) return;
+    setS((prev) => ({
+      ...prev,
+      timezone: touched.current.has('timezone') ? prev.timezone : (me.eventDefaults?.timezone ?? prev.timezone),
+      currency: touched.current.has('currency') ? prev.currency : (me.eventDefaults?.currency ?? prev.currency),
+    }));
+    // only when the profile first arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.userId]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [advanced, setAdvanced] = useState(mode === 'edit');
   const [repeat, setRepeat] = useState(false);
@@ -166,18 +206,21 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
   }, [hosting.data, past.data, me]);
   const busy = create.isPending || update.isPending || seriesBusy;
   const error = seriesError ?? (create.error ? errorMessage(create.error) : update.error ? errorMessage(update.error) : undefined);
-  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setS((prev) => ({ ...prev, [key]: value }));
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    touched.current.add(key);
+    setS((prev) => ({ ...prev, [key]: value }));
+  };
 
   // Zones offered: the device zone first, then the common list, plus whatever the session already uses.
   const tzOptions = useMemo(() => {
     const dev = deviceTimezone();
-    const list = [dev, ...COMMON_TIMEZONES.filter((z) => z !== dev)];
+    const list = Array.from(new Set<string>([DEFAULT_TIMEZONE, dev, ...COMMON_TIMEZONES]));
     return list.includes(s.timezone) ? list : [s.timezone, ...list];
   }, [s.timezone]);
   const tzLabel = (zone: string) => {
     let offset = '';
     try {
-      offset = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value ?? '';
+      offset = new Intl.DateTimeFormat('en-US', { timeZone: effectiveTimeZone(zone, s.startsAt ?? Date.now()), timeZoneName: 'shortOffset' }).formatToParts(new Date(s.startsAt ?? Date.now())).find((p) => p.type === 'timeZoneName')?.value ?? '';
     } catch {
       // unknown zone: show the id alone
     }
@@ -201,11 +244,12 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
     setCopying(true);
     try {
       const d = await api.get<EventDetail>(`/events/${lastHosted.eventId}`);
+      touched.current.clear();
       setS(fromTemplate(d.event));
       setErrors({});
       toast(t.form.copiedFrom(d.event.title));
     } catch (e) {
-      setErrors({ title: errorMessage(e) });
+      setSeriesError(errorMessage(e));
     } finally {
       setCopying(false);
     }
@@ -272,7 +316,12 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
       setSeriesError(undefined);
       if (!repeat) {
         // Land on the share kit: the link and the 接龙 text are what the host needs next.
-        create.mutate(parsed.data, { onSuccess: (d) => navigate(`/e/${d.event.eventId}/share`, { replace: true }) });
+        create.mutate(parsed.data, {
+          onSuccess: (d) => {
+            clearDraft();
+            navigate(`/e/${d.event.eventId}/share`, { replace: true });
+          },
+        });
         return;
       }
       // Weekly series: the same session N times, 7 days apart, created one after another; the share kit of the first one is where the host lands.
@@ -283,6 +332,7 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
           const d = await create.mutateAsync(shiftInput(parsed.data, week));
           ids.push(d.event.eventId);
         }
+        clearDraft();
         toast(t.form.createdSeries(ids.length));
         navigate(`/e/${ids[0]}/share`, { replace: true });
       } catch (err) {
@@ -331,7 +381,12 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
       navigate(-1);
       return;
     }
-    update.mutate(parsed.data as UpdateEventPatch, { onSuccess: () => navigate(`/e/${initial.eventId}`, { replace: true }) });
+    update.mutate(parsed.data as UpdateEventPatch, {
+      onSuccess: () => {
+        toast(t.common.saved);
+        navigate(`/e/${initial.eventId}`, { replace: true });
+      },
+    });
   };
 
   return (
@@ -359,7 +414,7 @@ export function EventForm({ mode, initial, me }: { mode: 'create' | 'edit'; init
         <VenuePicker value={s.venue} onChange={(v) => set('venue', v)} error={errors.venue} />
         {dateField(t.form.startsAt, 'startsAt')}
         {dateField(t.form.endsAt, 'endsAt')}
-        <Field label={t.form.timezone} error={errors.timezone}>
+        <Field label={t.form.timezone} error={errors.timezone} hint={t.form.tzCaption}>
           <select className="input" value={s.timezone} onChange={(e) => set('timezone', e.target.value)}>
             {tzOptions.map((z) => (
               <option key={z} value={z}>

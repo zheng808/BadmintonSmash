@@ -15,6 +15,10 @@ export interface RosterTextInput {
   title: string;
   dateLine: string;
   venueLine?: string;
+  /** Full street address, on its own line after the date/venue line. */
+  addressLine?: string;
+  /** e.g. "每人 $10" / "预计每人 $10" / "活动后结算" / "已结算 · 每人 $10". */
+  feeLine?: string;
   confirmed: readonly string[];
   waitlist: readonly string[];
   /** Defaults to the bilingual "候补 / Waitlist:" header. */
@@ -25,15 +29,22 @@ export interface RosterTextInput {
   footer?: string;
 }
 
-/** Name as it appears in the 接龙 text: paid players get a ✅. */
-export function rosterName(s: { displayName: string; paymentStatus?: string }): string {
+/** Name for on-screen rows: paid players get a ✅ (the 代报 marker is a separate pill). */
+export function rosterDisplayName(s: { displayName: string; paymentStatus?: string }): string {
   return s.paymentStatus === 'paid' ? `${s.displayName} ✅` : s.displayName;
+}
+
+/** Name as it appears in the 接龙 text: host-added players get （代）, paid players a ✅. */
+export function rosterName(s: { displayName: string; paymentStatus?: string; addedByHost?: boolean }): string {
+  return rosterDisplayName({ ...s, displayName: s.addedByHost ? `${s.displayName}（代）` : s.displayName });
 }
 
 export function buildRosterText(input: RosterTextInput): string {
   const lines: string[] = [input.title.trim()];
   const where = [input.dateLine.trim(), input.venueLine?.trim()].filter((s): s is string => !!s).join(' · ');
   if (where) lines.push(where);
+  if (input.addressLine?.trim()) lines.push(input.addressLine.trim());
+  if (input.feeLine?.trim()) lines.push(input.feeLine.trim());
   lines.push('');
   if (input.confirmed.length === 0) {
     lines.push('1.');

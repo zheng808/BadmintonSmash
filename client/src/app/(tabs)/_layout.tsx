@@ -7,6 +7,7 @@ import { AppText } from '@/components/AppText';
 import { Tappable } from '@/components/Tappable';
 import { FontFamily, Radius, Spacing, Type } from '@/constants/theme';
 import { useResponsive } from '@/hooks/use-responsive';
+import { useScreenTitle } from '@/hooks/use-screen-title';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
 
@@ -27,6 +28,9 @@ export default function TabsLayout() {
     { name: 'money', href: '/money', label: t.tabs.money, icon: 'wallet', iconOutline: 'wallet-outline' },
     { name: 'profile', href: '/profile', label: t.tabs.profile, icon: 'person', iconOutline: 'person-outline' },
   ];
+
+  const activeTab = tabs.find((tab) => (tab.href === '/' ? pathname === '/' : pathname.startsWith(tab.href)));
+  useScreenTitle(activeTab ? `${activeTab.label} · ${t.appName}` : t.appName, { header: false });
 
   return (
     <View style={styles.row}>

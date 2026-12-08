@@ -26,7 +26,16 @@ export function HostPaymentCard({ detail }: { detail: EventDetail }) {
   const [etransfer, setEtransfer] = useState('');
   const [wechat, setWechat] = useState('');
 
-  const handles = me.isHost && profile.data ? profile.data.paymentHandles : host.paymentHandles;
+  // The API only sends the host's handles to the host, to signed-up players and to anyone who still owes money.
+  if (!me.isHost && host.paymentHandles === undefined) {
+    const joinable = (event.status === 'open' || event.status === 'closed') && me.canJoin;
+    return joinable ? (
+      <Card>
+        <div className="muted small">{t.event.payAfterJoin}</div>
+      </Card>
+    ) : null;
+  }
+  const handles: Handles = (me.isHost && profile.data ? profile.data.paymentHandles : host.paymentHandles) ?? {};
 
   if (me.isHost && profile.data && !hasAny(handles)) {
     const save = (e: FormEvent) => {

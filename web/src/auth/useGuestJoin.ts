@@ -1,4 +1,4 @@
-import { JOIN_REASON_TEXT, evaluateJoin, type EventPublic } from '@badmintonsmash/shared';
+import { evaluateJoin, type EventPublic } from '@badmintonsmash/shared';
 import { useState, type FormEvent } from 'react';
 
 import { useJoin } from '@/api/hooks';
@@ -49,7 +49,7 @@ export function useGuestJoin(event: EventPublic) {
     busy,
     error,
     canJoin: ev.canJoin,
-    cannotJoinReason: ev.reason ? JOIN_REASON_TEXT[ev.reason] : t.event.cannotJoin,
+    cannotJoinReason: ev.reason === 'signup_not_open_yet' ? t.event.signupNotOpenYet : ev.reason === 'signup_window_closed' ? t.event.signupWindowClosed : t.event.cannotJoin,
     wouldWaitlist: ev.wouldWaitlist,
     submit,
     signInHref,

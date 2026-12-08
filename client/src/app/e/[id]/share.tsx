@@ -13,11 +13,13 @@ import { IconButton } from '@/components/IconButton';
 import { Screen } from '@/components/Screen';
 import { HeroSkeleton } from '@/components/Skeleton';
 import { Radius, Spacing } from '@/constants/theme';
+import { useScreenTitle } from '@/hooks/use-screen-title';
 import { useTheme } from '@/hooks/use-theme';
 import { dateLocale, useLocale, useT } from '@/i18n';
 import { eventShareUrl } from '@/lib/env';
-import { errorMessage } from '@/lib/errors';
-import { buildRosterText, rosterName } from '@/lib/rosterText';
+import { errorDetail, errorMessage } from '@/lib/errors';
+import { rosterFeeLine } from '@/lib/feeText';
+import { buildRosterText, rosterDisplayName, rosterName } from '@/lib/rosterText';
 import { copyText, shareLink, shareText } from '@/lib/share';
 
 /**
@@ -32,6 +34,7 @@ export default function ShareKitScreen() {
   const dialog = useDialog();
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useEvent(id);
+  useScreenTitle(q.data ? `${t.share.title} · ${q.data.event.title}` : undefined);
   const me = useMe();
 
   if (q.isLoading) {
@@ -44,7 +47,7 @@ export default function ShareKitScreen() {
   if (q.isError || !q.data) {
     return (
       <Screen>
-        <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />
+        <ErrorBanner message={errorMessage(q.error)} detail={errorDetail(q.error)} onRetry={() => void q.refetch()} />
       </Screen>
     );
   }
@@ -57,6 +60,8 @@ export default function ShareKitScreen() {
     title: event.title,
     dateLine: formatEventRange(event.startsAt, event.endsAt, event.timezone, dateLocale(locale)),
     venueLine: event.venue.name,
+      addressLine: event.venue.address,
+      feeLine: rosterFeeLine(event, t),
     confirmed: sorted.filter((s) => s.status === 'confirmed').map(rosterName),
     waitlist: sorted.filter((s) => s.status === 'waitlisted').map((s) => s.displayName),
     summaryLine: left > 0 ? t.share.spotsLeft(left) : t.share.full(event.waitlistCount),

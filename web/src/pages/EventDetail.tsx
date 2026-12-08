@@ -23,6 +23,7 @@ import { errorMessage } from '@/lib/errors';
 import { feeText } from '@/lib/fee';
 import { formatCents, formatDateTime, formatRange } from '@/lib/format';
 import { copyText, rosterText, splitRoster } from '@/lib/roster';
+import { useDocumentTitle } from '@/lib/title';
 
 function isHostView(s: Signup | SignupPublic): s is Signup {
   return 'partySize' in s;
@@ -93,6 +94,7 @@ function Header({ event, host }: { event: EventPublic; host?: boolean }) {
 const ROSTER_PREVIEW = 8;
 
 function RosterRow({ s, index }: { s: Signup | SignupPublic; index: number }) {
+  const t = useT();
   return (
     <div className="item">
       <span className="seq">{index}</span>
@@ -100,6 +102,7 @@ function RosterRow({ s, index }: { s: Signup | SignupPublic; index: number }) {
       <span className="grow">
         <span className="name">{s.displayName}</span>
         {s.paymentStatus === 'paid' ? ' ✅ ' : ' '}
+        {s.addedByHost ? <Chip>{t.roster.addedByHost}</Chip> : null}{' '}
         <LevelChip level={s.skillLevel} />
         {isHostView(s) && payState(s) === 'claimed' ? (
           <>
@@ -171,7 +174,7 @@ function useCancelSignup(detail: EventDetail) {
   const canCancel = event.status === 'open' || event.status === 'closed';
   const late = event.cancelDeadlineHours !== undefined && Date.now() > Date.parse(event.startsAt) - event.cancelDeadlineHours * 3_600_000;
   const cancel = async () => {
-    const r = await confirm({ title: t.event.leave, body: late && event.cancelDeadlineHours !== undefined ? `${t.event.leaveConfirm} ${t.event.leaveLate(event.cancelDeadlineHours)}` : t.event.leaveConfirm, confirmLabel: t.event.leave, danger: true });
+    const r = await confirm({ title: t.event.leave, body: late && event.cancelDeadlineHours !== undefined ? `${t.event.leaveConfirm} ${t.event.leaveLate(event.cancelDeadlineHours)}` : t.event.leaveConfirm, confirmLabel: t.event.confirmCancelSignup, cancelLabel: t.common.back, danger: true });
     if (r.ok) leave.mutate();
   };
   return { cancel, pending: leave.isPending, error: leave.error, canCancel };
@@ -183,6 +186,7 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
   const locale = useLocale();
   const { event, me } = detail;
   const updateMine = useUpdateMySignup(event.eventId);
+  const toast = useToast();
   const leave = useCancelSignup(detail);
   const [note, setNote] = useState(me.signup?.note ?? '');
   const active = me.signup && (me.signup.status === 'confirmed' || me.signup.status === 'waitlisted');
@@ -200,7 +204,7 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
     if (code === 'signup_not_open_yet') return t.event.signupNotOpenYet;
     if (code === 'signup_window_closed') return t.event.signupWindowClosed;
     if (code === 'event_not_open') return t.event.cannotJoin;
-    return me.cannotJoinReason ?? t.event.cannotJoin;
+    return t.event.cannotJoin;
   })();
   if (!active && me.canJoin) return null;
   return (
@@ -227,7 +231,7 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
             </div>
           ) : null}
           {collecting && me.signup.status === 'confirmed' && payState(me.signup) === 'unpaid' ? (
-            <Button variant="secondary" small loading={updateMine.isPending} onClick={() => updateMine.mutate({ claimedPaid: true })}>
+            <Button variant="secondary" small loading={updateMine.isPending} onClick={() => updateMine.mutate({ claimedPaid: true }, { onSuccess: () => toast(t.common.saved) })}>
               {t.event.iHavePaid} ✅
             </Button>
           ) : null}
@@ -235,7 +239,7 @@ function PlayerActions({ detail }: { detail: EventDetail }) {
           <Field label={t.event.note} optional={t.common.optional}>
             <div className="row">
               <input className="input grow" value={note} maxLength={200} placeholder={t.event.noteHint} onChange={(e) => setNote(e.target.value)} />
-              <Button variant="secondary" small loading={updateMine.isPending} disabled={note === (me.signup.note ?? '')} onClick={() => updateMine.mutate({ note: note.trim() })}>
+              <Button variant="secondary" small loading={updateMine.isPending} disabled={note === (me.signup.note ?? '')} onClick={() => updateMine.mutate({ note: note.trim() }, { onSuccess: () => toast(t.common.saved) })}>
                 {t.event.saveNote}
               </Button>
             </div>
@@ -357,11 +361,11 @@ function HostTools({ detail }: { detail: EventDetail }) {
   const run = async (action: EventAction) => {
     let body: CancelEventInput | undefined;
     if (action === 'complete') {
-      const r = await confirm({ title: t.event.actions.complete, body: t.event.completeConfirm, confirmLabel: t.event.actions.complete });
+      const r = await confirm({ title: t.event.actions.complete, body: t.event.completeConfirm, confirmLabel: t.event.actions.complete, cancelLabel: t.common.back });
       if (!r.ok) return;
     }
     if (action === 'cancel') {
-      const r = await confirm({ title: t.event.actions.cancel, body: t.event.cancelConfirm, confirmLabel: t.event.actions.cancel, danger: true, input: { label: t.event.cancelReason, maxLength: 200 } });
+      const r = await confirm({ title: t.event.actions.cancel, body: t.event.cancelConfirm, confirmLabel: t.event.confirmCancelSession, cancelLabel: t.common.back, danger: true, input: { label: t.event.cancelReason, maxLength: 200 } });
       if (!r.ok) return;
       body = r.value ? { reason: r.value } : {};
     }
@@ -448,6 +452,7 @@ export function EventDetailPage() {
   const { id = '' } = useParams();
   const { session } = useSession();
   const q = useEvent(id);
+  useDocumentTitle(q.data ? (q.data.kind === 'detail' ? q.data.detail.event.title : q.data.event.title) : undefined);
 
   if (q.isPending) return <SkeletonHero />;
   if (q.error) return <Banner tone="error">{errorMessage(q.error)}</Banner>;

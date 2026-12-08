@@ -68,3 +68,13 @@ describe('time formatting never throws', () => {
     expect(() => formatDateTime('2026-12-04T03:00:00Z', '')).not.toThrow();
   });
 });
+
+describe('2026 Canadian permanent offsets', () => {
+  it('shows Vancouver at UTC-7 in December 2026 regardless of runtime tz data', async () => {
+    const { formatEventRange, effectiveTimeZone } = await import('../src/time');
+    expect(formatEventRange('2026-12-11T03:00:00Z', '2026-12-11T05:00:00Z', 'America/Vancouver', 'en-CA')).toMatch(/8:00.*10:00/);
+    expect(effectiveTimeZone('America/Vancouver', '2026-07-01T00:00:00Z')).toBe('America/Vancouver');
+    expect(effectiveTimeZone('America/Toronto', '2026-12-11T03:00:00Z')).toBe('America/Toronto');
+    expect(effectiveTimeZone('America/Winnipeg', '2026-12-11T03:00:00Z')).toBe('Etc/GMT+5');
+  });
+});

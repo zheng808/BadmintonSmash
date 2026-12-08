@@ -43,7 +43,10 @@ export async function getEventDetail(deps: Deps, eventId: string, userId: string
   const hostCard: EventHost = {
     userId: event.hostId,
     displayName: hostProfile?.displayName ?? event.hostDisplayName,
-    paymentHandles: hostProfile?.paymentHandles ?? {},
+    // How to pay the host is only for people who have a reason to pay: the host, signed-up players, anyone still owing.
+    ...(host || activeMine || (mine && (mine.amountOwedCents ?? 0) > 0 && mine.paymentStatus !== 'paid' && mine.paymentStatus !== 'waived')
+      ? { paymentHandles: hostProfile?.paymentHandles ?? {} }
+      : {}),
   };
 
   let rosterOut: EventDetail['roster'];

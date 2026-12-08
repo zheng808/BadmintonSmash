@@ -8,6 +8,7 @@ import { Banner, Button, Card, Chip, Empty, SkeletonCard } from '@/components/ui
 import { useLocale, useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
 import { formatCents, formatDate } from '@/lib/format';
+import { useDocumentTitle } from '@/lib/title';
 
 function ClaimPaid({ eventId }: { eventId: string }) {
   const t = useT();
@@ -21,6 +22,7 @@ function ClaimPaid({ eventId }: { eventId: string }) {
 
 export function MoneyPage() {
   const t = useT();
+  useDocumentTitle(t.nav.money);
   const locale = useLocale();
   const q = useMoney();
   const { session } = useSession();

@@ -1,3 +1,5 @@
+import { createNotifierHandler } from '../src/notify/notifier';
+import { MemorySender } from '../src/notify/sender';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DAY, HOUR, call, createEvent, createTestContext, detail, fillEvent, join, user, users, type TestCtx } from './helpers';
 
@@ -346,5 +348,65 @@ describe('host on their own roster', () => {
     expect(d.me.canJoin).toBe(true);
     const r = await join(ctx, d.event.eventId, 'host');
     expect(r.status).toBe(201);
+  });
+});
+
+describe('host adds a friend by name', () => {
+  it('takes a spot, waitlists when full, is promoted, settled, removable and never notified', async () => {
+    const d = await createEvent(ctx, 'host', { capacity: 3 });
+    const id = d.event.eventId;
+    const [p] = await users(ctx, 'fr', 1);
+    await join(ctx, id, p!);
+    ctx.publisher.clear();
+    const add = (name: string) => call(ctx, 'POST', `/v1/events/${id}/signups/add`, { user: 'host', body: { displayName: name } });
+    const f1 = await add('  小明 ');
+    expect(f1.status, JSON.stringify(f1.body)).toBe(201);
+    expect(f1.body.signup).toMatchObject({ displayName: '小明', status: 'confirmed', addedByHost: true });
+    expect(f1.body.signup.userId).toMatch(/^friend_[A-Za-z0-9_-]{10}$/);
+    const f2 = await add('Bob');
+    expect(f2.body.signup.status).toBe('waitlisted');
+    expect(f2.body.position).toBe(1);
+    expect(ctx.publisher.events).toHaveLength(0);
+    expect(await ctx.deps.users.get(f1.body.signup.userId)).toBeUndefined();
+    expect((await call(ctx, 'POST', `/v1/events/${id}/signups/add`, { user: p, body: { displayName: 'X' } })).status).toBe(403);
+    expect((await add('')).status).toBe(400);
+
+    const peer = await detail(ctx, id, p!);
+    expect(peer.event).toMatchObject({ confirmedCount: 3, waitlistCount: 1 });
+    expect(peer.roster.find((s) => s.userId === f1.body.signup.userId)).toMatchObject({ addedByHost: true, displayName: '小明' });
+
+    // Promotion on a leave; the notifier skips the profile-less recipient without failing.
+    await call(ctx, 'DELETE', `/v1/events/${id}/signups/me`, { user: p });
+    const promoted = ctx.publisher.ofType('signup.promoted');
+    expect(promoted.at(-1)!.userIds).toEqual([f2.body.signup.userId]);
+    const sender = new MemorySender();
+    const out = await createNotifierHandler(ctx.deps, sender)({ Records: [{ messageId: 'f1', body: JSON.stringify(promoted.at(-1)) }] } as never);
+    expect(out.batchItemFailures).toEqual([]);
+    expect(sender.sent).toHaveLength(0);
+
+    // Attendance, payment, settlement and money views all treat the friend like a player.
+    const att = await call(ctx, 'PATCH', `/v1/events/${id}/signups/${f2.body.signup.userId}`, { user: 'host', body: { attended: true } });
+    expect(att.status).toBe(200);
+    ctx.clock.advance(2 * DAY + 3 * HOUR);
+    const fin = await call(ctx, 'POST', `/v1/events/${id}/settlement/finalize`, { user: 'host', body: { courtCostCents: 3000, shuttleCount: 0, shuttleUnitCostCents: 0 } });
+    expect(fin.status, JSON.stringify(fin.body)).toBe(200);
+    expect(fin.body.settlement).toMatchObject({ payerCount: 3, perPlayerCents: 1000 });
+    expect(fin.body.settlement.amounts[f1.body.signup.userId]).toBe(1000);
+    const paid = await call(ctx, 'PATCH', `/v1/events/${id}/signups/${f1.body.signup.userId}`, { user: 'host', body: { paymentStatus: 'paid' } });
+    expect(paid.body.signup).toMatchObject({ paymentStatus: 'paid', amountOwedCents: 1000 });
+    const money = await call(ctx, 'GET', '/v1/me/money', { user: 'host' });
+    expect(money.status).toBe(200);
+    expect(money.body.owedToMe.find((o: { eventId: string }) => o.eventId === id)).toMatchObject({ paidCount: 1, unpaidCount: 1, collectedCents: 1000, outstandingCents: 1000 });
+    const hostView = await detail(ctx, id, 'host');
+    expect(hostView.roster.filter((s) => s.addedByHost)).toHaveLength(2);
+    ctx.clock.set('2026-11-18T18:00:00Z');
+
+    // Removable (on a fresh event that has not started).
+    const d2 = await createEvent(ctx, 'host', { capacity: 3, fee: { mode: 'fixed', currency: 'CAD', fixedAmountCents: 800 } });
+    const g = await call(ctx, 'POST', `/v1/events/${d2.event.eventId}/signups/add`, { user: 'host', body: { displayName: 'Guest' } });
+    expect(g.body.signup).toMatchObject({ status: 'confirmed', amountOwedCents: 800, paymentStatus: 'unpaid' });
+    const rm = await call(ctx, 'DELETE', `/v1/events/${d2.event.eventId}/signups/${g.body.signup.userId}`, { user: 'host', body: {} });
+    expect(rm.body.signup.status).toBe('removed');
+    expect((await detail(ctx, d2.event.eventId, 'host')).event.confirmedCount).toBe(1);
   });
 });

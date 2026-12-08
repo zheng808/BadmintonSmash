@@ -8,6 +8,7 @@ import { Banner, Empty, SkeletonCard } from '@/components/ui';
 import { useLocale, useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
+import { useDocumentTitle } from '@/lib/title';
 
 /** Group by calendar day in each session's own time zone; headers only when more than one day is present. */
 function groupByDay(items: EventSummary[], locale: ReturnType<typeof useLocale>): { label: string; items: EventSummary[] }[] {
@@ -23,6 +24,7 @@ function groupByDay(items: EventSummary[], locale: ReturnType<typeof useLocale>)
 
 export function ExplorePage() {
   const t = useT();
+  useDocumentTitle(t.nav.explore);
   const locale = useLocale();
   const [text, setText] = useState('');
   const [q, setQ] = useState('');

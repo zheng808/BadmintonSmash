@@ -6,11 +6,13 @@ import { useAddSignup, useEvent, useHostUpdateSignup, useRemoveSignup } from '@/
 import { Avatar } from '@/components/Avatar';
 import { useConfirm } from '@/components/ConfirmDialog';
 import { LevelChip } from '@/components/LevelChip';
-import { Banner, Button, Card, Check, Chip, Spinner } from '@/components/ui';
+import { useToast } from '@/components/Toast';
+import { Banner, Button, Card, Check, Chip, Segmented, Spinner } from '@/components/ui';
 import { useLocale, useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
 import { formatCents, formatDateTime } from '@/lib/format';
 import { splitRoster } from '@/lib/roster';
+import { useDocumentTitle } from '@/lib/title';
 
 function isFull(s: Signup | SignupPublic): s is Signup {
   return 'partySize' in s;
@@ -25,7 +27,11 @@ export function RosterPage() {
   const hostUpdate = useHostUpdateSignup(id);
   const remove = useRemoveSignup(id);
   const add = useAddSignup(id);
-  const [email, setEmail] = useState('');
+  const [addMode, setAddMode] = useState<'name' | 'email'>('name');
+  const [addValue, setAddValue] = useState('');
+  const toast = useToast();
+  const saved = { onSuccess: () => toast(t.common.saved) };
+  useDocumentTitle(q.data?.kind === 'detail' ? q.data.detail.event.title : undefined);
 
   if (q.isPending) return <Spinner />;
   if (q.error) return <Banner tone="error">{errorMessage(q.error)}</Banner>;
@@ -43,9 +49,15 @@ export function RosterPage() {
 
   const submitAdd = (e: FormEvent) => {
     e.preventDefault();
-    const addr = email.trim();
-    if (!addr) return;
-    add.mutate({ email: addr }, { onSuccess: () => setEmail('') });
+    const v = addValue.trim();
+    if (!v) return;
+    // Friends who only said "+1" in the group have no account: the host adds them by nickname.
+    add.mutate(addMode === 'name' ? { displayName: v } : { email: v }, {
+      onSuccess: () => {
+        setAddValue('');
+        toast(t.roster.added);
+      },
+    });
   };
 
   const row = (s: Signup, i: number, waitlist: boolean) => {
@@ -55,7 +67,7 @@ export function RosterPage() {
       <div className="row between">
         <span className="title row nowrap">
           <span className="seq">{i + 1}</span> <Avatar id={s.userId} name={s.displayName} /> {s.displayName}
-          {s.paymentStatus === 'paid' ? ' ✅' : ''} <LevelChip level={s.skillLevel} />
+          {s.paymentStatus === 'paid' ? ' ✅' : ''} {s.addedByHost ? <Chip>{t.roster.addedByHost}</Chip> : null} <LevelChip level={s.skillLevel} />
         </span>
         <span className="row">
           {s.lateCancel ? <Chip tone="warn">{t.roster.lateCancel}</Chip> : null}
@@ -66,7 +78,7 @@ export function RosterPage() {
               small
               loading={remove.isPending && remove.variables?.userId === s.userId}
               onClick={() => {
-                void confirm({ title: t.roster.remove, body: t.roster.removeConfirm(s.displayName), confirmLabel: t.roster.remove, danger: true }).then((r) => {
+                void confirm({ title: t.roster.remove, body: t.roster.removeConfirm(s.displayName), confirmLabel: t.roster.remove, cancelLabel: t.common.back, danger: true }).then((r) => {
                   if (r.ok) remove.mutate({ userId: s.userId });
                 });
               }}>
@@ -84,7 +96,7 @@ export function RosterPage() {
       {!waitlist ? (
         <div className="row between">
           {started && s.status === 'confirmed' ? (
-            <Check label={s.attended === false ? t.roster.noShow : t.roster.attended} checked={s.attended !== false} onChange={(v) => hostUpdate.mutate({ userId: s.userId, input: { attended: v } })} />
+            <Check label={s.attended === false ? t.roster.noShow : t.roster.attended} checked={s.attended !== false} onChange={(v) => hostUpdate.mutate({ userId: s.userId, input: { attended: v } }, saved)} />
           ) : (
             <span />
           )}
@@ -97,7 +109,7 @@ export function RosterPage() {
                 className="input"
                 style={{ minHeight: 36, width: 'auto', padding: '4px 8px' }}
                 value={s.paymentStatus ?? 'unpaid'}
-                onChange={(e) => hostUpdate.mutate({ userId: s.userId, input: { paymentStatus: e.target.value as PaymentStatus } })}>
+                onChange={(e) => hostUpdate.mutate({ userId: s.userId, input: { paymentStatus: e.target.value as PaymentStatus } }, saved)}>
                 {(['unpaid', 'paid', 'waived'] as const).map((p) => (
                   <option key={p} value={p}>
                     {t.payment[p]}
@@ -120,9 +132,28 @@ export function RosterPage() {
       <p className="muted small">{t.event.confirmedOf(event.confirmedCount, event.capacity)}{settled ? ` · ${t.roster.summary(formatCents(collected, event.fee.currency, locale), formatCents(outstanding, event.fee.currency, locale))}` : ''}</p>
       {err ? <Banner tone="error">{errorMessage(err)}</Banner> : null}
       <Card>
+        <Segmented
+          label={t.roster.add}
+          value={addMode}
+          onChange={(v) => {
+            setAddMode(v);
+            setAddValue('');
+          }}
+          options={[
+            { value: 'name', label: t.roster.modeName },
+            { value: 'email', label: t.roster.modeEmail },
+          ]}
+        />
         <form className="row" onSubmit={submitAdd}>
-          <input className="input grow" type="email" placeholder={t.roster.addByEmail} value={email} onChange={(e) => setEmail(e.target.value)} />
-          <Button type="submit" small loading={add.isPending} disabled={!email.trim()}>
+          <input
+            className="input grow"
+            type={addMode === 'email' ? 'email' : 'text'}
+            maxLength={addMode === 'email' ? 120 : 40}
+            placeholder={addMode === 'email' ? t.roster.addByEmail : t.roster.addByName}
+            value={addValue}
+            onChange={(e) => setAddValue(e.target.value)}
+          />
+          <Button type="submit" small loading={add.isPending} disabled={!addValue.trim()}>
             {t.roster.add}
           </Button>
         </form>

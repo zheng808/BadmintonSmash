@@ -1,4 +1,4 @@
-import { safeTimeZone, type Currency } from '@badmintonsmash/shared';
+import { effectiveTimeZone, type Currency } from '@badmintonsmash/shared';
 
 import { intlLocale, type UiLocale } from '@/i18n';
 
@@ -10,7 +10,7 @@ export function formatCents(cents: number, currency: Currency, locale?: UiLocale
 export function formatDateTime(iso: string, timezone: string, locale?: UiLocale): string {
   const viewerTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return new Intl.DateTimeFormat(intlLocale(locale), {
-    timeZone: safeTimeZone(timezone),
+    timeZone: effectiveTimeZone(timezone, iso),
     weekday: 'short',
     month: 'short',
     day: 'numeric',
@@ -21,13 +21,13 @@ export function formatDateTime(iso: string, timezone: string, locale?: UiLocale)
 }
 
 export function formatTime(iso: string, timezone: string, locale?: UiLocale): string {
-  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: safeTimeZone(timezone), hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: effectiveTimeZone(timezone, iso), hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 }
 
 export function formatDate(iso: string, timezone: string, locale?: UiLocale): string {
   const d = new Date(iso);
-  const sameYear = new Intl.DateTimeFormat('en-CA', { timeZone: safeTimeZone(timezone), year: 'numeric' }).format(d) === new Intl.DateTimeFormat('en-CA', { timeZone: safeTimeZone(timezone), year: 'numeric' }).format(new Date());
-  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: safeTimeZone(timezone), weekday: 'short', ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric' }).format(d);
+  const sameYear = new Intl.DateTimeFormat('en-CA', { timeZone: effectiveTimeZone(timezone, d), year: 'numeric' }).format(d) === new Intl.DateTimeFormat('en-CA', { timeZone: effectiveTimeZone(timezone, d), year: 'numeric' }).format(new Date());
+  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: effectiveTimeZone(timezone, d), weekday: 'short', ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric' }).format(d);
 }
 
 /** "Thu, Nov 20 · 7:00–9:00 PM" */
@@ -50,8 +50,8 @@ export function formatDateParts(iso: string, timezone: string, locale?: UiLocale
   const d = new Date(iso);
   const l = intlLocale(locale);
   return {
-    weekday: new Intl.DateTimeFormat(l, { timeZone: safeTimeZone(timezone), weekday: 'short' }).format(d),
-    day: new Intl.DateTimeFormat('en-CA', { timeZone: safeTimeZone(timezone), day: 'numeric' }).format(d),
-    month: new Intl.DateTimeFormat(l, { timeZone: safeTimeZone(timezone), month: 'short' }).format(d),
+    weekday: new Intl.DateTimeFormat(l, { timeZone: effectiveTimeZone(timezone, d), weekday: 'short' }).format(d),
+    day: new Intl.DateTimeFormat('en-CA', { timeZone: effectiveTimeZone(timezone, d), day: 'numeric' }).format(d),
+    month: new Intl.DateTimeFormat(l, { timeZone: effectiveTimeZone(timezone, d), month: 'short' }).format(d),
   };
 }

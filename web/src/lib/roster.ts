@@ -1,6 +1,7 @@
 import type { Event, Signup, SignupPublic } from '@badmintonsmash/shared';
 
-import { t } from '@/i18n';
+import { getLocale, t } from '@/i18n';
+import { feeText } from '@/lib/fee';
 import { formatRange } from '@/lib/format';
 
 type RosterEntry = Signup | SignupPublic;
@@ -18,15 +19,19 @@ export function splitRoster<T extends RosterEntry>(roster: T[]): { confirmed: T[
  * themselves; the tail says how many spots are open and where to sign up, so every roster the host
  * pastes doubles as the recruiting post.
  */
-export function rosterText(event: Pick<Event, 'title' | 'startsAt' | 'endsAt' | 'timezone' | 'venue' | 'capacity'>, roster: RosterEntry[], shareUrl: string): string {
+export function rosterText(event: Pick<Event, 'title' | 'startsAt' | 'endsAt' | 'timezone' | 'venue' | 'capacity' | 'fee' | 'settledPerPlayerCents'>, roster: RosterEntry[], shareUrl: string): string {
   const { confirmed, waitlisted } = splitRoster(roster);
-  const lines: string[] = [event.title, `${formatRange(event.startsAt, event.endsAt, event.timezone)} @ ${event.venue.name}`, ''];
+  const lines: string[] = [event.title, `${formatRange(event.startsAt, event.endsAt, event.timezone)} @ ${event.venue.name}`];
+  // The group sees where exactly and how much before tapping the link.
+  if (event.venue.address) lines.push(event.venue.address);
+  lines.push(feeText(event, t(), getLocale()), '');
+  const name = (s: RosterEntry) => `${s.displayName}${s.addedByHost ? t().share.addedMark : ''}`;
   // A ✅ after a name means the host has recorded their payment, so the pasted 接龙 shows who has paid.
-  confirmed.forEach((s, i) => lines.push(`${i + 1}. ${s.displayName}${s.paymentStatus === 'paid' ? ' ✅' : ''}`));
+  confirmed.forEach((s, i) => lines.push(`${i + 1}. ${name(s)}${s.paymentStatus === 'paid' ? ' ✅' : ''}`));
   for (let i = confirmed.length; i < event.capacity; i += 1) lines.push(`${i + 1}. `);
   if (waitlisted.length > 0) {
     lines.push('', `— ${t().share.rosterWaitlist} —`);
-    waitlisted.forEach((s, i) => lines.push(`${i + 1}. ${s.displayName}`));
+    waitlisted.forEach((s, i) => lines.push(`${i + 1}. ${name(s)}`));
   }
   const left = Math.max(0, event.capacity - confirmed.length);
   lines.push('', left > 0 ? t().share.spotsLeft(left) : t().share.full(waitlisted.length), t().share.cta(shareUrl));

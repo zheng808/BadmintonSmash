@@ -10,9 +10,11 @@ import { IconPlus, IconUsers } from '@/components/Icons';
 import { Banner, Card, Empty, Segmented, SkeletonCard } from '@/components/ui';
 import { useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
+import { useDocumentTitle } from '@/lib/title';
 
 export function HomePage() {
   const t = useT();
+  useDocumentTitle(t.nav.home);
   const navigate = useNavigate();
   const ensure = useEnsureIdentity();
   const { session } = useSession();

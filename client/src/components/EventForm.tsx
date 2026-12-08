@@ -1,7 +1,7 @@
 import {
   CreateEventInput,
   Currency,
-  deviceTimezone,
+  DEFAULT_TIMEZONE,
   type CreateEventForm,
   type Event,
   type FeeMode,
@@ -12,7 +12,7 @@ import {
   type Visibility,
 } from '@badmintonsmash/shared';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useCreateEvent, useEvent, useEvents, useUpdateEvent } from '@/api/hooks';
@@ -37,7 +37,7 @@ import { useDialog } from '@/components/Dialog';
 import { IconButton } from '@/components/IconButton';
 import { useT } from '@/i18n';
 import { addHoursIso, nextRoundHour } from '@/lib/datetime';
-import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
+import { errorDetail, errorMessage, issuesToFieldErrors } from '@/lib/errors';
 
 interface FormState {
   title: string;
@@ -73,7 +73,7 @@ function defaults(me: Profile | undefined): FormState {
     venue: { name: '', address: '', mapUrl: '' },
     startsAt: start,
     endsAt: addHoursIso(start, 2),
-    timezone: me?.eventDefaults?.timezone ?? deviceTimezone(),
+    timezone: me?.eventDefaults?.timezone ?? DEFAULT_TIMEZONE,
     capacity: '12',
     courts: '',
     level: '',
@@ -148,6 +148,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
   const t = useT();
   const [s, setS] = useState<FormState>(() => (initial ? fromEvent(initial, mode === 'edit') : defaults(me)));
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const touched = useRef(new Set<keyof FormState>());
   const create = useCreateEvent();
   const update = useUpdateEvent(initial?.eventId ?? '');
   const ensure = useEnsureIdentity();
@@ -161,6 +162,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
     if (!lastHostedFull) return;
     const next = fromEvent(lastHostedFull, false);
     const dates = shiftToUpcomingWeek(lastHostedFull.startsAt, lastHostedFull.endsAt);
+    touched.current.add('title');
     setS({ ...next, ...dates, useWindow: false, signupOpensAt: undefined, signupClosesAt: undefined });
     setErrors({});
   };
@@ -169,12 +171,24 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
 
   // Late-arriving defaults (profile) or duplicate source.
   useEffect(() => {
-    if (initial) setS(fromEvent(initial, mode === 'edit'));
-    else if (me) setS((prev) => ({ ...prev, timezone: prev.timezone || me.eventDefaults?.timezone || deviceTimezone(), currency: me.eventDefaults?.currency ?? prev.currency }));
+    // Never overwrite what the user has already typed: late data only fills untouched fields.
+    const untouched = touched.current.size === 0;
+    if (initial) {
+      if (untouched) setS(fromEvent(initial, mode === 'edit'));
+    } else if (me) {
+      setS((prev) => ({
+        ...prev,
+        timezone: touched.current.has('timezone') ? prev.timezone : me.eventDefaults?.timezone ?? prev.timezone ?? DEFAULT_TIMEZONE,
+        currency: touched.current.has('currency') ? prev.currency : me.eventDefaults?.currency ?? prev.currency,
+      }));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.eventId, initial?.version, me?.userId]);
 
-  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setS((prev) => ({ ...prev, [key]: value }));
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    touched.current.add(key);
+    setS((prev) => ({ ...prev, [key]: value }));
+  };
 
   const buildCandidate = (): CreateEventForm | undefined => {
     const local: Record<string, string> = {};
@@ -223,21 +237,13 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
     };
   };
 
-  /** Shared-schema refinements carry English messages; translate the sign-up window ones. */
-  const localiseIssues = (fieldErrors: Record<string, string>): Record<string, string> => {
-    const closes = fieldErrors.signupClosesAt;
-    if (!closes) return fieldErrors;
-    const msg = /before startsAt/.test(closes) ? t.form.windowBeforeStart : /after signupOpensAt/.test(closes) ? t.form.windowOrder : closes;
-    return { ...fieldErrors, signupClosesAt: msg, ...(!s.useWindow ? {} : {}) };
-  };
-
   const submit = async () => {
     const candidate = buildCandidate();
     if (!candidate) return;
     if (mode === 'create') {
       const parsed = CreateEventInput.safeParse(candidate);
       if (!parsed.success) {
-        setErrors(localiseIssues(issuesToFieldErrors(parsed.error.issues)));
+        setErrors(issuesToFieldErrors(parsed.error.issues));
         return;
       }
       setErrors({});
@@ -302,7 +308,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
     }
     const parsed = UpdateEventInput.safeParse(patch);
     if (!parsed.success) {
-      setErrors(localiseIssues(issuesToFieldErrors(parsed.error.issues)));
+      setErrors(issuesToFieldErrors(parsed.error.issues));
       return;
     }
     setErrors({});
@@ -322,7 +328,7 @@ export function EventForm({ mode, initial, me }: EventFormProps) {
   return (
     <View style={styles.root}>
       <Screen bottomInset={StickyBarHeight}>
-        {error ? <ErrorBanner message={errorMessage(error)} /> : null}
+        {error ? <ErrorBanner message={errorMessage(error)} detail={errorDetail(error)} /> : null}
         {lastHosted ? <CopyLastButton summaryId={lastHosted.eventId} title={lastHosted.title} onLoaded={setLastHostedFull} onPress={copyLast} /> : null}
 
         <FormSection title={t.form.sections.basics}>

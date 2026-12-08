@@ -26,7 +26,7 @@ import { TextField } from '@/components/TextField';
 import { Spacing } from '@/constants/theme';
 import { LOCALE_LABELS, setLocale, useLocale, useT } from '@/i18n';
 import { env } from '@/lib/env';
-import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
+import { errorDetail, errorMessage, issuesToFieldErrors } from '@/lib/errors';
 
 type Handles = NonNullable<Profile['paymentHandles']>;
 const HANDLE_KEYS = ['etransfer', 'wechat', 'alipay', 'venmo', 'zelle', 'paypal', 'other'] as const;
@@ -115,7 +115,7 @@ export default function ProfileScreen() {
   const changeLocale = (next: Locale) => {
     void setLocale(next);
     setLangSheet(false);
-    if (me.data) update.mutate({ displayName: me.data.displayName, locale: next, paymentHandles: me.data.paymentHandles });
+    if (me.data) update.mutate({ displayName: me.data.displayName, locale: next, paymentHandles: me.data.paymentHandles }, { onSuccess: () => dialog.toast(t.common.saved) });
   };
 
   const deleteAccount = async () => {
@@ -175,9 +175,9 @@ export default function ProfileScreen() {
   return (
     <Screen>
       <LargeTitle title={t.profile.title} right={<LanguageToggle />} />
-      {me.isError ? <ErrorBanner message={errorMessage(me.error)} onRetry={() => void me.refetch()} /> : null}
-      {update.isError ? <ErrorBanner message={errorMessage(update.error)} /> : null}
-      {del.isError ? <ErrorBanner message={errorMessage(del.error)} /> : null}
+      {me.isError ? <ErrorBanner message={errorMessage(me.error)} detail={errorDetail(me.error)} onRetry={() => void me.refetch()} /> : null}
+      {update.isError ? <ErrorBanner message={errorMessage(update.error)} detail={errorDetail(update.error)} /> : null}
+      {del.isError ? <ErrorBanner message={errorMessage(del.error)} detail={errorDetail(del.error)} /> : null}
 
       {me.isLoading || !p ? (
         <View style={styles.header}>

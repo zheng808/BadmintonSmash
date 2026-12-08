@@ -23,7 +23,7 @@ import { Elevation, FontFamily, Radius, Spacing, Type } from '@/constants/theme'
 import { useResponsive } from '@/hooks/use-responsive';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
-import { errorMessage } from '@/lib/errors';
+import { errorDetail, errorMessage } from '@/lib/errors';
 
 export default function HomeScreen() {
   const t = useT();
@@ -70,7 +70,7 @@ export default function HomeScreen() {
               onChange={setScope}
             />
             ) : null}
-            {q.isError ? <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} /> : null}
+            {q.isError ? <ErrorBanner message={errorMessage(q.error)} detail={errorDetail(q.error)} onRetry={() => void q.refetch()} /> : null}
           </LargeTitle>
         }
         ListEmptyComponent={

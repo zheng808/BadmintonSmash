@@ -56,6 +56,18 @@ describe('email templates', () => {
     expect(ESSENTIAL_TYPES.has('payment.claimed')).toBe(false);
   });
 
+  it('renders Vancouver times at the permanent UTC-7 offset (20:00, not 19:00)', () => {
+    const e = { ...event, startsAt: '2026-12-11T03:00:00.000Z', endsAt: '2026-12-11T05:00:00.000Z' };
+    for (const type of DomainEventType.options) {
+      const out = renderEmail(type, { event: e, recipient: profile('p', 'Pat'), host, payload: { playerName: 'Pat' }, appWebUrl: 'https://smash.test' });
+      expect(out.text).not.toContain('19:00');
+      expect(out.text).not.toMatch(/\b7:00/);
+    }
+    const out = renderEmail('signup.confirmed', { event: e, recipient: profile('p', 'Pat'), host, appWebUrl: 'https://smash.test' });
+    expect(out.text).toContain('20:00');
+    expect(out.text).toMatch(/\b8:00/);
+  });
+
   it('declares the essential set', () => {
     expect([...ESSENTIAL_TYPES].sort()).toEqual(['event.cancelled', 'event.updated', 'fee.finalized', 'signup.promoted']);
   });

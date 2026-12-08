@@ -21,10 +21,13 @@ import { SectionHeader } from '@/components/SectionHeader';
 import { ListSkeleton } from '@/components/Skeleton';
 import { TextField } from '@/components/TextField';
 import { Spacing } from '@/constants/theme';
+import { SegmentedControl } from '@/components/SegmentedControl';
+import { useScreenTitle } from '@/hooks/use-screen-title';
 import { dateLocale, useLocale, useT } from '@/i18n';
 import { eventShareUrl } from '@/lib/env';
-import { errorMessage } from '@/lib/errors';
-import { buildRosterText, rosterName } from '@/lib/rosterText';
+import { errorDetail, errorMessage } from '@/lib/errors';
+import { rosterFeeLine } from '@/lib/feeText';
+import { buildRosterText, rosterDisplayName, rosterName } from '@/lib/rosterText';
 import { shareText } from '@/lib/share';
 
 function isHostView(s: Signup | { userId: string }): s is Signup {
@@ -37,10 +40,13 @@ export default function RosterScreen() {
   const dialog = useDialog();
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useEvent(id);
+  useScreenTitle(q.data ? `${t.roster.title} · ${q.data.event.title}` : undefined);
   const hostUpdate = useHostUpdateSignup(id);
   const remove = useRemoveSignup(id);
   const add = useAddSignup(id);
   const [email, setEmail] = useState('');
+  const [addMode, setAddMode] = useState<'name' | 'email'>('name');
+  const [addName, setAddName] = useState('');
   const [selected, setSelected] = useState<Signup | undefined>();
 
   if (q.isLoading) {
@@ -53,7 +59,7 @@ export default function RosterScreen() {
   if (q.isError || !q.data) {
     return (
       <Screen>
-        <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />
+        <ErrorBanner message={errorMessage(q.error)} detail={errorDetail(q.error)} onRetry={() => void q.refetch()} />
       </Screen>
     );
   }
@@ -76,11 +82,11 @@ export default function RosterScreen() {
   const current = selected ? signups.find((s) => s.userId === selected.userId) ?? selected : undefined;
 
   const setPayment = (s: Signup, status: PaymentStatus) => {
-    hostUpdate.mutate({ userId: s.userId, input: { paymentStatus: status } });
+    hostUpdate.mutate({ userId: s.userId, input: { paymentStatus: status } }, { onSuccess: () => dialog.toast(t.common.saved) });
     setSelected(undefined);
   };
   const setAttendance = (s: Signup, attended: boolean) => {
-    hostUpdate.mutate({ userId: s.userId, input: { attended } });
+    hostUpdate.mutate({ userId: s.userId, input: { attended } }, { onSuccess: () => dialog.toast(t.common.saved) });
     setSelected(undefined);
   };
   const onRemove = async (s: Signup) => {
@@ -96,6 +102,8 @@ export default function RosterScreen() {
       title: event.title,
       dateLine: formatEventRange(event.startsAt, event.endsAt, event.timezone, dateLocale(locale)),
       venueLine: event.venue.name,
+      addressLine: event.venue.address,
+      feeLine: rosterFeeLine(event, t),
       confirmed: confirmed.map(rosterName),
       waitlist: waitlist.map((s) => s.displayName),
       summaryLine: left > 0 ? t.share.spotsLeft(left) : t.share.full(event.waitlistCount),
@@ -119,11 +127,12 @@ export default function RosterScreen() {
       key={s.userId}
       divider
       leading={<Avatar userId={s.userId} name={s.displayName} size={40} />}
-      title={rosterName(s)}
+      title={rosterDisplayName(s)}
       subtitle={`${t.roster.joined} ${formatDateTime(s.joinedAt, event.timezone, dateLocale(locale))}${s.email ? ` · ${s.email}` : ''}${s.phone ? ` · ${s.phone}` : ''}${s.note ? ` · “${s.note}”` : ''}`}
       below={
         <View style={styles.pills}>
           <LevelChip level={s.skillLevel} small />
+          {s.addedByHost ? <Pill label={t.roster.addedByHost} variant="neutral" small /> : null}
           {s.status === 'cancelled' ? <Pill label={t.roster.cancelled} small /> : null}
           {s.status === 'removed' ? <Pill label={t.roster.removed} small /> : null}
           {s.lateCancel ? <Pill label={t.roster.lateCancel} variant="warning" small /> : null}
@@ -146,7 +155,7 @@ export default function RosterScreen() {
 
   return (
     <Screen refreshing={q.isRefetching} onRefresh={() => void q.refetch()}>
-      {mutationError ? <ErrorBanner message={errorMessage(mutationError)} /> : null}
+      {mutationError ? <ErrorBanner message={errorMessage(mutationError)} detail={errorDetail(mutationError)} /> : null}
       <Button title={t.event.shareRosterShort} variant="tonal" icon={Platform.OS === 'web' ? 'copy-outline' : 'share-outline'} onPress={() => void onShareRoster()} fullWidth />
 
       <SectionHeader title={`${t.event.rosterTitle} · ${event.confirmedCount}/${event.capacity}`} caption={event.waitlistCount ? t.event.waitlisted(event.waitlistCount) : undefined} />
@@ -161,12 +170,38 @@ export default function RosterScreen() {
         </>
       ) : null}
 
-      <SectionHeader title={t.roster.addByEmail} />
+      <SectionHeader title={t.roster.addPlayer} />
+      <SegmentedControl
+        options={[
+          { value: 'name', label: t.roster.byName },
+          { value: 'email', label: t.roster.byEmail },
+        ]}
+        value={addMode}
+        onChange={setAddMode}
+      />
       <View style={styles.addRow}>
         <View style={styles.flex}>
-          <TextField value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="player@example.com" accessibilityLabel={t.roster.addByEmail} />
+          {addMode === 'name' ? (
+            <TextField value={addName} onChangeText={setAddName} maxLength={40} placeholder={t.guest.placeholder} accessibilityLabel={t.roster.byName} />
+          ) : (
+            <TextField value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" placeholder="player@example.com" accessibilityLabel={t.roster.addByEmail} />
+          )}
         </View>
-        <Button title={t.roster.add} size="md" loading={add.isPending} disabled={!email.includes('@')} onPress={() => add.mutate({ email: email.trim() }, { onSuccess: () => setEmail('') })} />
+        <Button
+          title={t.roster.add}
+          size="md"
+          loading={add.isPending}
+          disabled={addMode === 'name' ? addName.trim().length < 1 : !email.includes('@')}
+          onPress={() =>
+            add.mutate(addMode === 'name' ? { displayName: addName.trim() } : { email: email.trim() }, {
+              onSuccess: () => {
+                setAddName('');
+                setEmail('');
+                dialog.toast(t.roster.added);
+              },
+            })
+          }
+        />
       </View>
 
       {gone.length > 0 ? (

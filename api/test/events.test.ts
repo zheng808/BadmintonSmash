@@ -30,8 +30,20 @@ describe('create', () => {
     await call(ctx, 'PUT', '/v1/me', { user: 'payhost', body: { displayName: 'Pay Host', paymentHandles: { etransfer: 'pay@test.dev', wechat: 'pay-wx' } } });
     const d = await createEvent(ctx, 'payhost');
     expect(d.host).toEqual({ userId: 'payhost', displayName: 'Pay Host', paymentHandles: { etransfer: 'pay@test.dev', wechat: 'pay-wx' } });
-    const asStranger = await detail(ctx, d.event.eventId, 'stranger');
-    expect(asStranger.host.paymentHandles.wechat).toBe('pay-wx');
+    const id0 = d.event.eventId;
+    const asStranger = await detail(ctx, id0, 'stranger');
+    expect(asStranger.host).toEqual({ userId: 'payhost', displayName: 'Pay Host' }); // no handles for non-participants
+    // Confirmed player sees them; after leaving (owing nothing) they do not.
+    await user(ctx, 'phplayer');
+    await join(ctx, id0, 'phplayer');
+    expect((await detail(ctx, id0, 'phplayer')).host.paymentHandles?.wechat).toBe('pay-wx');
+    await call(ctx, 'DELETE', `/v1/events/${id0}/signups/me`, { user: 'phplayer' });
+    expect((await detail(ctx, id0, 'phplayer')).host.paymentHandles).toBeUndefined();
+    // A late-canceller who was charged still sees how to pay; once paid, no longer.
+    await ctx.deps.signups.update(id0, 'phplayer', { set: { lateCancel: true, amountOwedCents: 1040, paymentStatus: 'unpaid' } });
+    expect((await detail(ctx, id0, 'phplayer')).host.paymentHandles).toEqual({ etransfer: 'pay@test.dev', wechat: 'pay-wx' });
+    await ctx.deps.signups.update(id0, 'phplayer', { set: { paymentStatus: 'paid' } });
+    expect((await detail(ctx, id0, 'phplayer')).host.paymentHandles).toBeUndefined();
     for (const action of ['close', 'reopen']) {
       const r = await call(ctx, 'POST', `/v1/events/${d.event.eventId}/${action}`, { user: 'payhost' });
       expect(r.body.host.displayName).toBe('Pay Host');

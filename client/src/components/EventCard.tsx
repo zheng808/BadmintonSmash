@@ -1,4 +1,4 @@
-import { formatCents, spotsLeft, type EventSummary } from '@badmintonsmash/shared';
+import { effectiveTimeZone, formatCents, spotsLeft, type EventSummary } from '@badmintonsmash/shared';
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
@@ -28,13 +28,15 @@ export function statusTone(status: EventSummary['status']): PillVariant {
   }
 }
 
-function dateParts(iso: string, timeZone: string, locale: string) {
+function dateParts(iso: string, zone: string, locale: string) {
   const d = new Date(iso);
+  const timeZone = effectiveTimeZone(zone, d);
   const part = (opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...opts, timeZone }).format(d);
   return { weekday: part({ weekday: 'short' }), day: part({ day: 'numeric' }), month: part({ month: 'short' }) };
 }
 
-function timeRange(startsAt: string, endsAt: string, timeZone: string, locale: string) {
+function timeRange(startsAt: string, endsAt: string, zone: string, locale: string) {
+  const timeZone = effectiveTimeZone(zone, startsAt);
   const fmt = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone });
   return `${fmt.format(new Date(startsAt))} – ${fmt.format(new Date(endsAt))}`;
 }

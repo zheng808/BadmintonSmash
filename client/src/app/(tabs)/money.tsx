@@ -23,7 +23,7 @@ import { ListSkeleton } from '@/components/Skeleton';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { dateLocale, useLocale, useT } from '@/i18n';
-import { errorMessage } from '@/lib/errors';
+import { errorDetail, errorMessage } from '@/lib/errors';
 
 function OwedCard({ item }: { item: OwedItem }) {
   const t = useT();
@@ -76,7 +76,7 @@ function OwedCard({ item }: { item: OwedItem }) {
         <>
           <PaymentHandlesList handles={item.paymentHandles} />
           {!item.claimedPaidAt ? <Button title={t.event.iPaid} size="md" fullWidth loading={claim.isPending} onPress={() => claim.mutate()} icon="checkmark-circle-outline" /> : null}
-          {claim.isError ? <ErrorBanner message={errorMessage(claim.error)} /> : null}
+          {claim.isError ? <ErrorBanner message={errorMessage(claim.error)} detail={errorDetail(claim.error)} /> : null}
         </>
       ) : null}
       <Button title={t.share.openEvent} variant="ghost" size="sm" onPress={() => router.push({ pathname: '/e/[id]', params: { id: item.eventId } })} />
@@ -133,7 +133,7 @@ export default function MoneyScreen() {
         <LargeTitle title={t.money.title} right={<LanguageToggle />} />
         {!signedIn ? <EmptyState title={t.money.signedOut} icon="wallet-outline" /> : null}
         {signedIn && q.isLoading ? <ListSkeleton /> : null}
-        {q.isError ? <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} /> : null}
+        {q.isError ? <ErrorBanner message={errorMessage(q.error)} detail={errorDetail(q.error)} onRetry={() => void q.refetch()} /> : null}
         {q.data ? (
           <>
             <SectionHeader title={t.money.youOwe} />

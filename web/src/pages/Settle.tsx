@@ -11,6 +11,7 @@ import { Banner, Button, Card, Check, Field, Segmented, Spinner } from '@/compon
 import { useLocale, useT } from '@/i18n';
 import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
 import { centsToInput, formatCents, formatDateTime, parseMoney } from '@/lib/format';
+import { useDocumentTitle } from '@/lib/title';
 
 function isFull(s: Signup | SignupPublic): s is Signup {
   return 'partySize' in s;
@@ -30,6 +31,7 @@ export function SettlePage() {
   const confirm = useConfirm();
   const { id = '' } = useParams();
   const q = useEvent(id);
+  useDocumentTitle(q.data?.kind === 'detail' ? q.data.detail.event.title : undefined);
   const isHost = q.data?.kind === 'detail' && q.data.detail.me.isHost;
   const existing = useSettlement(id, isHost);
   const finalize = useFinalize(id);

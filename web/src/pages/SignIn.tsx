@@ -8,6 +8,7 @@ import { useSession } from '@/auth/session';
 import { useToast } from '@/components/Toast';
 import { Banner, Button, Field } from '@/components/ui';
 import { useT } from '@/i18n';
+import { useDocumentTitle } from '@/lib/title';
 
 type Step = { kind: 'email' } | { kind: 'code'; mode: CodeMode };
 
@@ -24,6 +25,7 @@ function normalizeEmail(raw: string): string {
 
 export function SignInPage() {
   const t = useT();
+  useDocumentTitle(t.auth.signIn);
   const toast = useToast();
   const navigate = useNavigate();
   const [params] = useSearchParams();

@@ -6,7 +6,7 @@ import { AppText } from '@/components/AppText';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { dateLocale, useLocale } from '@/i18n';
-import { safeTimeZone } from '@badmintonsmash/shared';
+import { effectiveTimeZone } from '@badmintonsmash/shared';
 
 import { isoToLocalDate, localDateToIso, nextRoundHour } from '@/lib/datetime';
 
@@ -28,7 +28,7 @@ export function DateTimeField({ label, value, timezone, onChange, error, placeho
   const [open, setOpen] = useState(false);
   const date = value ? isoToLocalDate(value, timezone) : nextRoundHour();
   const display = value
-    ? new Intl.DateTimeFormat(dateLocale(locale), { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: safeTimeZone(timezone) }).format(new Date(value))
+    ? new Intl.DateTimeFormat(dateLocale(locale), { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: effectiveTimeZone(timezone, value) }).format(new Date(value))
     : placeholder ?? '—';
 
   const commit = (d: Date) => onChange(localDateToIso(d, timezone));

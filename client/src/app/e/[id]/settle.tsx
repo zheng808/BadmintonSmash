@@ -19,9 +19,10 @@ import { ListSkeleton } from '@/components/Skeleton';
 import { StickyActionBar } from '@/components/StickyActionBar';
 import { SwitchRow } from '@/components/SwitchRow';
 import { Radius, Spacing, StickyBarHeight } from '@/constants/theme';
+import { useScreenTitle } from '@/hooks/use-screen-title';
 import { useTheme } from '@/hooks/use-theme';
 import { useT } from '@/i18n';
-import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
+import { errorDetail, errorMessage, issuesToFieldErrors } from '@/lib/errors';
 
 function isHostView(s: Signup | { userId: string }): s is Signup {
   return 'partySize' in s;
@@ -39,6 +40,7 @@ export default function SettleScreen() {
   const dialog = useDialog();
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useEvent(id);
+  useScreenTitle(q.data ? `${t.settle.title} · ${q.data.event.title}` : undefined);
   const isHost = !!q.data?.me.isHost;
   const existing = useSettlement(id, isHost);
   const finalize = useFinalize(id);
@@ -94,7 +96,7 @@ export default function SettleScreen() {
   if (q.isError || !q.data) {
     return (
       <Screen>
-        <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />
+        <ErrorBanner message={errorMessage(q.error)} detail={errorDetail(q.error)} onRetry={() => void q.refetch()} />
       </Screen>
     );
   }
@@ -207,7 +209,7 @@ export default function SettleScreen() {
       </View>
       <Screen bottomInset={StickyBarHeight}>
         {!canSettle ? <ErrorBanner tone="info" message={t.settle.notYet} /> : null}
-        {finalize.isError ? <ErrorBanner message={errorMessage(finalize.error)} /> : null}
+        {finalize.isError ? <ErrorBanner message={errorMessage(finalize.error)} detail={errorDetail(finalize.error)} /> : null}
 
         <FormSection title={t.settle.title}>
           {mode === 'perPerson' ? (

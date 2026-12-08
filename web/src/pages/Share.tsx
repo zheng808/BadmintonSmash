@@ -8,7 +8,9 @@ import { env, eventShareUrl } from '@/env';
 import { useLocale, useT } from '@/i18n';
 import { errorMessage } from '@/lib/errors';
 import { formatRange } from '@/lib/format';
+import { feeText } from '@/lib/fee';
 import { copyText, rosterText } from '@/lib/roster';
+import { useDocumentTitle } from '@/lib/title';
 
 /**
  * Host share kit: where a host lands right after creating a session, and reachable from the event
@@ -22,6 +24,7 @@ export function SharePage() {
   const { id = '' } = useParams();
   const q = useEvent(id);
   const me = useMe();
+  useDocumentTitle(q.data?.kind === 'detail' ? q.data.detail.event.title : undefined);
 
   if (q.isPending) return <Spinner />;
   if (q.error) return <Banner tone="error">{errorMessage(q.error)}</Banner>;
@@ -66,6 +69,8 @@ export function SharePage() {
         <div className="title">{event.title}</div>
         <div className="muted">{formatRange(event.startsAt, event.endsAt, event.timezone, locale)}</div>
         <div className="muted">{event.venue.name}</div>
+        {event.venue.address ? <div className="muted small">{event.venue.address}</div> : null}
+        <div className="small">{feeText(event, t, locale)}</div>
         <div className="muted small">{left > 0 ? t.share.spotsLeft(left) : t.share.full(event.waitlistCount)}</div>
         <div className="small" style={{ wordBreak: 'break-all' }}>
           {url}

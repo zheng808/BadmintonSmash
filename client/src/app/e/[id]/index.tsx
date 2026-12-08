@@ -43,11 +43,13 @@ import { StickyActionBar } from '@/components/StickyActionBar';
 import { Tappable } from '@/components/Tappable';
 import { TextField } from '@/components/TextField';
 import { Radius, Spacing, StickyBarHeight } from '@/constants/theme';
+import { useScreenTitle } from '@/hooks/use-screen-title';
 import { useTheme } from '@/hooks/use-theme';
 import { dateLocale, useLocale, useT } from '@/i18n';
 import { env, eventShareUrl } from '@/lib/env';
-import { errorMessage } from '@/lib/errors';
-import { buildRosterText, rosterName } from '@/lib/rosterText';
+import { errorDetail, errorMessage } from '@/lib/errors';
+import { rosterFeeLine } from '@/lib/feeText';
+import { buildRosterText, rosterDisplayName, rosterName } from '@/lib/rosterText';
 import { shareLink, shareText } from '@/lib/share';
 
 type RosterEntry = Signup | SignupPublic;
@@ -64,6 +66,7 @@ export default function EventDetailScreen() {
   const dialog = useDialog();
   const { id } = useLocalSearchParams<{ id: string }>();
   const q = useEvent(id);
+  useScreenTitle(q.data?.event.title, { header: false });
   const money = useMoney();
   const join = useJoin(id);
   const leave = useLeave(id);
@@ -104,7 +107,7 @@ export default function EventDetailScreen() {
     return (
       <Screen>
         <Stack.Screen options={{ title: '', headerLeft: backButton }} />
-        {notFound ? <EmptyState title={t.event.notFound} icon="alert-circle-outline" actionTitle={t.common.goHome} onAction={goBack} /> : <ErrorBanner message={errorMessage(q.error)} onRetry={() => void q.refetch()} />}
+        {notFound ? <EmptyState title={t.event.notFound} icon="alert-circle-outline" actionTitle={t.common.goHome} onAction={goBack} /> : <ErrorBanner message={errorMessage(q.error)} detail={errorDetail(q.error)} onRetry={() => void q.refetch()} />}
       </Screen>
     );
   }
@@ -187,6 +190,8 @@ export default function EventDetailScreen() {
       title: event.title,
       dateLine,
       venueLine: event.venue.name,
+      addressLine: event.venue.address,
+      feeLine: rosterFeeLine(event, t),
       confirmed: confirmed.map(rosterName),
       waitlist: waitlist.map((s) => s.displayName),
       summaryLine: left > 0 ? t.share.spotsLeft(left) : t.share.full(event.waitlistCount),
@@ -215,12 +220,12 @@ export default function EventDetailScreen() {
   };
   const saveNote = async () => {
     if (!(await ensure())) return;
-    updateMine.mutate({ note: note.trim() });
+    updateMine.mutate({ note: note.trim() }, { onSuccess: () => dialog.toast(t.common.saved) });
   };
 
   const onLeave = async () => {
     const late = mine?.status === 'confirmed' && isLateCancel(event);
-    const ok = await dialog.confirm({ title: t.event.leave, message: late ? `${t.event.leaveConfirm}\n\n${t.event.lateCancelWarning}` : t.event.leaveConfirm, confirmLabel: t.event.leave, destructive: true });
+    const ok = await dialog.confirm({ title: t.event.leave, message: late ? `${t.event.leaveConfirm}\n\n${t.event.lateCancelWarning}` : t.event.leaveConfirm, confirmLabel: t.event.leaveConfirmCta, cancelLabel: t.nav.back, destructive: true });
     if (ok) leave.mutate();
   };
 
@@ -236,7 +241,7 @@ export default function EventDetailScreen() {
 
   const onCancelEvent = async () => {
     setSheet(false);
-    const ok = await dialog.confirm({ title: t.event.cancel, message: t.event.cancelConfirm, confirmLabel: t.event.cancel, destructive: true });
+    const ok = await dialog.confirm({ title: t.event.cancel, message: t.event.cancelConfirm, confirmLabel: t.event.cancelConfirmCta, cancelLabel: t.nav.back, destructive: true });
     if (!ok) return;
     const reason = await dialog.prompt({ title: t.event.cancelReason, confirmLabel: t.common.confirm });
     action.mutate(
@@ -356,11 +361,12 @@ export default function EventDetailScreen() {
       <ListRow
         key={s.userId}
         leading={<Avatar userId={s.userId} name={s.displayName} size={36} />}
-        title={rosterName(s)}
+        title={rosterDisplayName(s)}
         below={
-          s.skillLevel || hostView.attended === false ? (
+          s.skillLevel || s.addedByHost || hostView.attended === false ? (
             <View style={styles.pills}>
               <LevelChip level={s.skillLevel} small />
+              {s.addedByHost ? <Pill label={t.roster.addedByHost} variant="neutral" small /> : null}
               {hostView.attended === false ? <Pill label={t.roster.noShow} variant="warning" small /> : null}
             </View>
           ) : undefined
@@ -379,7 +385,7 @@ export default function EventDetailScreen() {
     <View style={styles.root}>
       <Stack.Screen
         options={{
-          title: '',
+          title: event.title,
           headerLeft: backButton,
           headerRight: () => (
             <View style={styles.headerRight}>
@@ -391,7 +397,7 @@ export default function EventDetailScreen() {
         }}
       />
       <Screen bottomInset={StickyBarHeight}>
-        {actionError ? <ErrorBanner message={errorMessage(actionError)} /> : null}
+        {actionError ? <ErrorBanner message={errorMessage(actionError)} detail={errorDetail(actionError)} /> : null}
         {guestError ? <ErrorBanner message={guestError} /> : null}
         {cancelled ? <ErrorBanner message={t.event.cancelledBanner} /> : null}
 
@@ -549,10 +555,14 @@ export default function EventDetailScreen() {
               />
             </View>
           ) : null}
-          {host && !publicView ? (
+          {host?.paymentHandles ? (
             <View style={[styles.handles, { borderTopColor: theme.border }]}>
               <PaymentHandlesList handles={host.paymentHandles} title={t.event.paymentHandles} />
             </View>
+          ) : feeApplies && !amSignedUp && !me.isHost && !cancelled ? (
+            <AppText variant="caption" style={styles.handles}>
+              {t.event.handlesAfterJoin}
+            </AppText>
           ) : null}
         </Card>
 

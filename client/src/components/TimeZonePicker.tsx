@@ -1,4 +1,4 @@
-import { COMMON_TIMEZONES, deviceTimezone, safeTimeZone } from '@badmintonsmash/shared';
+import { COMMON_TIMEZONES, deviceTimezone, effectiveTimeZone, safeTimeZone } from '@badmintonsmash/shared';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
@@ -33,7 +33,7 @@ const ZH_CITY: Record<string, string> = {
 
 function offsetLabel(zone: string): string {
   try {
-    return new Intl.DateTimeFormat('en-US', { timeZone: safeTimeZone(zone), timeZoneName: 'shortOffset' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value ?? '';
+    return new Intl.DateTimeFormat('en-US', { timeZone: effectiveTimeZone(zone, new Date()), timeZoneName: 'shortOffset' }).formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value ?? '';
   } catch {
     return '';
   }
@@ -85,7 +85,9 @@ export function TimeZonePicker({ label, value, onChange, error }: TimeZonePicker
         <AppText variant="caption" color="danger">
           {error}
         </AppText>
-      ) : null}
+      ) : (
+        <AppText variant="caption">{t.form.bcZoneNote}</AppText>
+      )}
       <BottomSheet visible={open} onClose={() => setOpen(false)} title={t.form.pickTimezone}>
         <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
           {zones.map((zone, i) => (

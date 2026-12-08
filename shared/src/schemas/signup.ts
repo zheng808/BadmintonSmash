@@ -9,6 +9,8 @@ export const Signup = z.object({
   displayName: z.string(),
   /** Denormalised from the profile at join time, refreshed when the profile changes. */
   skillLevel: SkillLevel.optional(),
+  /** A player the host added by name (a friend without an account); shown as a guest of the host. */
+  addedByHost: z.boolean().optional(),
   status: SignupStatus,
   /** Monotonic per event; waitlist order. */
   seq: z.number().int().min(1),
@@ -32,7 +34,7 @@ export type Signup = z.infer<typeof Signup>;
 /** What non-hosts see about other players. */
 /** What non-hosts see about other players. Paid state is public (接龙 culture); amounts and claims are host-only. */
 export const SignupPublic = Signup.pick({
-  eventId: true, userId: true, displayName: true, skillLevel: true, status: true, seq: true, joinedAt: true, paymentStatus: true,
+  eventId: true, userId: true, displayName: true, skillLevel: true, status: true, seq: true, joinedAt: true, paymentStatus: true, addedByHost: true,
 });
 export type SignupPublic = z.infer<typeof SignupPublic>;
 
@@ -55,7 +57,11 @@ export type HostUpdateSignupInput = z.infer<typeof HostUpdateSignupInput>;
 export const RemoveSignupInput = z.strictObject({ reason: z.string().trim().max(200).optional() });
 export type RemoveSignupInput = z.infer<typeof RemoveSignupInput>;
 
-export const AddSignupInput = z.strictObject({ email: z.email() });
+/** Host adds a player: an existing account by email, or a friend by name only (no account). */
+export const AddSignupInput = z.union([
+  z.strictObject({ email: z.email() }),
+  z.strictObject({ displayName: z.string().trim().min(1).max(40) }),
+]);
 export type AddSignupInput = z.infer<typeof AddSignupInput>;
 
 export const JoinResult = z.object({ signup: Signup, position: z.number().int().min(1).optional() });
@@ -82,7 +88,8 @@ export type EventMe = z.infer<typeof EventMe>;
 export const EventHost = z.object({
   userId: UserId,
   displayName: z.string(),
-  paymentHandles: PaymentHandles,
+  /** Only returned to the host, to players signed up for the session, and to anyone who still owes money. */
+  paymentHandles: PaymentHandles.optional(),
 });
 export type EventHost = z.infer<typeof EventHost>;
 

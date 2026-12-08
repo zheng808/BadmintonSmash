@@ -4,7 +4,7 @@ import type { AppEnv } from '../auth';
 import type { Deps } from '../deps';
 import { joinEvent } from '../domain/join';
 import { leaveEvent } from '../domain/leave';
-import { hostAddSignupByEmail, hostRemoveSignup, hostUpdateSignup, toSignupDto, updateMySignup } from '../domain/signups';
+import { hostAddSignupByEmail, hostAddSignupByName, hostRemoveSignup, hostUpdateSignup, toSignupDto, updateMySignup } from '../domain/signups';
 import { parseBody } from '../validate';
 
 export function signupRoutes(deps: Deps) {
@@ -15,8 +15,11 @@ export function signupRoutes(deps: Deps) {
     return c.json({ signup: toSignupDto(out.signup), ...(out.position !== undefined ? { position: out.position } : {}) }, 201);
   });
   r.post('/:eventId/signups/add', async (c) => {
-    const { email } = await parseBody(c, AddSignupInput);
-    return c.json(await hostAddSignupByEmail(deps, c.req.param('eventId'), c.get('userId'), email), 201);
+    const body = await parseBody(c, AddSignupInput);
+    const out = 'email' in body
+      ? await hostAddSignupByEmail(deps, c.req.param('eventId'), c.get('userId'), body.email)
+      : await hostAddSignupByName(deps, c.req.param('eventId'), c.get('userId'), body.displayName);
+    return c.json(out, 201);
   });
   r.delete('/:eventId/signups/me', async (c) =>
     c.json({ signup: toSignupDto(await leaveEvent(deps, c.req.param('eventId'), c.get('userId'))) }),

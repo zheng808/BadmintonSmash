@@ -13,6 +13,7 @@ import { useToast } from '@/components/Toast';
 import { Banner, Button, Card, Check, Field, Spinner } from '@/components/ui';
 import { LOCALE_LABELS, profileLocale, setLocale, useLocale, useT, type UiLocale } from '@/i18n';
 import { errorMessage, issuesToFieldErrors } from '@/lib/errors';
+import { useDocumentTitle } from '@/lib/title';
 
 const PRIMARY_HANDLES: (keyof PaymentHandles)[] = ['etransfer', 'wechat'];
 const MORE_HANDLES: (keyof PaymentHandles)[] = ['alipay', 'paypal', 'venmo', 'zelle', 'other'];
@@ -33,6 +34,7 @@ function fromProfile(p: Profile): FormState {
 
 export function ProfilePage() {
   const t = useT();
+  useDocumentTitle(t.nav.profile);
   const locale = useLocale();
   const toast = useToast();
   const confirm = useConfirm();

@@ -71,4 +71,17 @@ describe('share page meta', () => {
   it('returns the template untouched when there is no event', () => {
     expect(renderShareHtml(template, undefined, opts)).toBe(template);
   });
+
+  it('shows the corrected Vancouver time and the fee after it', () => {
+    const base = shareMeta(event, opts).description;
+    expect(base).toContain('20:00');
+    expect(base).not.toContain('19:00');
+    expect(base).not.toContain('$');
+    const est = shareMeta({ ...event, fee: { mode: 'settle_after', currency: 'CAD', estimateCents: 1200 } }, opts).description;
+    expect(est).toContain('约 $12.00/人');
+    expect(est.indexOf('20:00')).toBeLessThan(est.indexOf('$12.00'));
+    expect(est.indexOf('$12.00')).toBeLessThan(est.indexOf('还剩'));
+    expect(shareMeta({ ...event, fee: { mode: 'fixed', currency: 'CAD', fixedAmountCents: 1500 } }, opts).description).toContain('$15.00/人');
+    expect(shareMeta({ ...event, fee: { mode: 'settle_after', currency: 'CAD', estimateCents: 1200 }, settledPerPlayerCents: 1040 }, opts).description).toContain('人均 $10.40');
+  });
 });

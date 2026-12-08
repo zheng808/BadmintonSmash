@@ -100,7 +100,12 @@ export function VenuePicker({ value, onChange, error }: VenuePickerProps) {
   const t = useT();
   const theme = useTheme();
   const key = env.googleMapsKey;
-  const [manual, setManual] = useState(!key);
+  const typedByHand = value.name.length > 0 && !value.placeId;
+  const [manual, setManual] = useState(!key || typedByHand);
+  // A venue without a placeId was typed by hand: never show an empty search for it.
+  useEffect(() => {
+    if (typedByHand) setManual(true);
+  }, [typedByHand]);
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [searching, setSearching] = useState(false);
